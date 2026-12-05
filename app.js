@@ -1,0 +1,501 @@
+"use strict";
+/* ワードウルフ（通話しながら遊ぶ版）
+ * 部屋を作った人（ホスト）のブラウザが state を持つ。参加者は操作(action)をホストへ送り、
+ * ホストが反映して、各参加者に「その人に見えてよい形」に削った state を配る（他人のお題は結果まで送らない）。
+ * 通算の戦績は各自の端末の localStorage に持ち、入室時と更新時にホストへ送って全員に見せる。
+ */
+(() => {
+  const $ = (s) => document.querySelector(s);
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const LS = { name: "ww_name", pid: "ww_pid", stats: "ww_stats", settings: "ww_settings" };
+  const PEER_PREFIX = "wordwolf-yt-";
+  const DEFAULT_OFF = ["ポケモン", "抽象語", "専門用語"];   // 最初はオフのジャンル
+  const GENRES = [...new Set(window.ODAI.map((o) => o.g))];
+  const SIDE_JA = { maj: "多数派", min: "少数派", blank: "白紙役" };
+
+  // タブごとに別人（同じブラウザの2タブでも混ざらない）。再読み込みでは同じ人のまま。
+  let myPid = sessionStorage.getItem(LS.pid);
+  if (!myPid) { myPid = Math.random().toString(36).slice(2, 10); sessionStorage.setItem(LS.pid, myPid); }
+  let mode = null;            // "host" | "client"
+  let state = null;           // ホストは完全な state、参加者は自分向けに削られた state
+  let view = null;            // 画面に出す state（ホストは自分向けに削ったもの）
+  let clockOffset = 0;        // ホストの時計 - 自分の時計
+  let peer = null, hostConn = null, conns = [];
+  let roomCode = "";
+  let hideWord = false;
+
+  // ---------- 戦績（自分の端末） ----------
+  function loadStats() {
+    try { return Object.assign(blankStats(), JSON.parse(localStorage.getItem(LS.stats)) || {}); } catch { return blankStats(); }
+  }
+  function blankStats() { return { games: 0, wins: 0, minG: 0, minW: 0, majG: 0, majW: 0, revT: 0, revW: 0, seen: [] }; }
+  function publicStats(s) { const { seen, ...rest } = s; return rest; }
+  /** 結果が出たラウンドを、自分の戦績に1回だけ数える */
+  function recordResult(v) {
+    const r = v.round;
+    if (!r || v.phase !== "result" || !r.roles || !r.roles[myPid]) return;
+    const key = roomCode + "-" + r.no + "-" + r.startedAt;
+    const s = loadStats();
+    if (s.seen.includes(key)) return;
+    const side = r.roles[myPid] === "maj" ? "maj" : "min";
+    const win = r.winner === side;
+    s.games++; if (win) s.wins++;
+    if (side === "maj") { s.majG++; if (win) s.majW++; } else { s.minG++; if (win) s.minW++; }
+    if (r.accused === myPid && r.guess != null) { s.revT++; if (win) s.revW++; }
+    s.seen = [...s.seen, key].slice(-200);
+    localStorage.setItem(LS.stats, JSON.stringify(s));
+    sendStats();
+  }
+  function sendStats() {
+    const st = publicStats(loadStats());
+    if (mode === "host") { if (state.players[myPid]) { state.players[myPid].stats = st; commit(); } }
+    else if (hostConn && hostConn.open) hostConn.send({ type: "stats", stats: st });
+  }
+  const pct = (w, g) => (g ? Math.round((w / g) * 100) + "%" : "—");
+
+  // ---------- 設定 ----------
+  function defaultSettings() {
+    const genres = {}; GENRES.forEach((g) => (genres[g] = !DEFAULT_OFF.includes(g)));
+    return { minutes: 3, minority: 1, blank: false, tell: false, level: "both", genres };
+  }
+  function loadSettings() {
+    const d = defaultSettings();
+    try {
+      const s = JSON.parse(localStorage.getItem(LS.settings)) || {};
+      return { ...d, ...s, genres: { ...d.genres, ...(s.genres || {}) } };
+    } catch { return d; }
+  }
+
+  // ---------- ゲームの進行（ホストだけが実行） ----------
+  function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+  function newState(hostName) {
+    return {
+      seq: 0, phase: "wait", roundNo: 0, used: [], settings: loadSettings(),
+      players: { [myPid]: { name: hostName, online: true, order: 0, room: { games: 0, wins: 0 }, stats: publicStats(loadStats()) } },
+      round: null,
+    };
+  }
+  function pool(s) {
+    return window.ODAI.filter((o) => s.settings.genres[o.g] && (s.settings.level === "both" || o.lv === s.settings.level));
+  }
+  function onlinePids(s) { return Object.keys(s.players).filter((p) => s.players[p].online).sort((a, b) => s.players[a].order - s.players[b].order); }
+
+  function startRound(s) {
+    const pids = onlinePids(s);
+    if (pids.length < 3) return { ok: false, error: "3人以上いないと始められません" };
+    let cand = pool(s);
+    if (!cand.length) return { ok: false, error: "お題がありません。設定でジャンルをオンにしてください" };
+    let fresh = cand.filter((o) => !s.used.includes(o.id));
+    if (!fresh.length) { s.used = s.used.filter((id) => !cand.some((o) => o.id === id)); fresh = cand; }  // 使い切ったら出し直す
+    const o = fresh[Math.floor(Math.random() * fresh.length)];
+    s.used.push(o.id);
+    const flip = Math.random() < 0.5;
+    const maj = flip ? o.a : o.b, min = flip ? o.b : o.a;
+    const majAlt = flip ? o.aa : o.ba;
+    // 少数派側（少数派＋白紙役）は必ず半分未満にする
+    const cap = Math.floor((pids.length - 1) / 2);
+    let nMin = Math.min(s.settings.minority, cap);
+    const nBlank = s.settings.blank && nMin + 1 <= cap ? 1 : 0;
+    nMin = Math.max(1, nMin);
+    const order = shuffle([...pids]);
+    const roles = {}, words = {};
+    order.forEach((p, i) => {
+      roles[p] = i < nMin ? "min" : i < nMin + nBlank ? "blank" : "maj";
+      words[p] = roles[p] === "min" ? min : roles[p] === "maj" ? maj : "";
+    });
+    s.roundNo++;
+    s.round = {
+      no: s.roundNo, startedAt: Date.now(), odaiId: o.id, genre: o.g, level: o.lv,
+      maj, min, majAlt, roles, words, nMin, nBlank,
+      endsAt: Date.now() + s.settings.minutes * 60000,
+      votes: {}, cand: null, runoff: false, tally: null, accused: null, guess: null, winner: null, reason: "",
+    };
+    s.phase = "talk";
+    return { ok: true };
+  }
+  function voters(s) { return Object.keys(s.round.roles).filter((p) => s.players[p] && s.players[p].online); }
+  function tryResolve(s, force) {
+    const r = s.round, vs = voters(s);
+    if (!force && !vs.every((p) => r.votes[p])) return;
+    const tally = {};
+    Object.values(r.votes).forEach((t) => (tally[t] = (tally[t] || 0) + 1));
+    r.tally = { ...(r.tally || {}), [r.runoff ? "runoff" : "first"]: tally };
+    const max = Math.max(0, ...Object.values(tally));
+    if (!max) return;
+    const top = Object.keys(tally).filter((p) => tally[p] === max);
+    if (top.length > 1) {
+      if (!r.runoff) { r.runoff = true; r.cand = top; r.votes = {}; s.phase = "vote"; return; }
+      return finish(s, "min", "決選投票でも同票だったため、少数派の勝ち");
+    }
+    r.accused = top[0];
+    if (r.roles[r.accused] === "maj") return finish(s, "min", `追放された${s.players[r.accused].name}さんは多数派だったため、少数派の勝ち`);
+    s.phase = "guess";
+  }
+  function norm(t) {
+    return String(t).normalize("NFKC").toLowerCase()
+      .replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60))
+      .replace(/[\s・、。,.!?！？「」『』"'（）()]/g, "");
+  }
+  function finish(s, winner, reason) {
+    const r = s.round;
+    r.winner = winner; r.reason = reason; s.phase = "result";
+    for (const [p, role] of Object.entries(r.roles)) {
+      const pl = s.players[p]; if (!pl) continue;
+      pl.room.games++;
+      if ((role === "maj" ? "maj" : "min") === winner) pl.room.wins++;
+    }
+  }
+
+  /** 操作を反映する（ホスト側）。pid は操作した人 */
+  function applyAction(s, a, pid) {
+    const isHost = pid === myPid;
+    const r = s.round;
+    switch (a.type) {
+      case "start":
+        if (!isHost) return { ok: false, error: "始めるのは部屋を作った人です" };
+        if (!["wait", "result"].includes(s.phase)) return { ok: false };
+        return startRound(s);
+      case "toWait":
+        if (!isHost) return { ok: false };
+        s.phase = "wait"; s.round = null; return { ok: true };
+      case "settings": {
+        if (!isHost) return { ok: false, error: "設定を変えられるのは部屋を作った人です" };
+        const n = { ...s.settings, ...a.settings, genres: { ...s.settings.genres, ...(a.settings.genres || {}) } };
+        n.minutes = Math.min(15, Math.max(1, Number(n.minutes) || 3));
+        n.minority = [1, 2].includes(Number(n.minority)) ? Number(n.minority) : 1;
+        s.settings = n; localStorage.setItem(LS.settings, JSON.stringify(n));
+        return { ok: true };
+      }
+      case "extend":
+        if (s.phase !== "talk") return { ok: false };
+        r.endsAt = Math.max(r.endsAt, Date.now()) + 60000;
+        r.extendedBy = (r.extendedBy || 0) + 1;
+        return { ok: true, note: `${s.players[pid]?.name || "?"}さんが1分延長しました` };
+      case "toVote":
+        if (!isHost || s.phase !== "talk") return { ok: false };
+        s.phase = "vote"; return { ok: true };
+      case "vote": {
+        if (s.phase !== "vote" || !r.roles[pid]) return { ok: false };
+        const t = String(a.target);
+        if (t === pid) return { ok: false, error: "自分には投票できません" };
+        if (!r.roles[t] || (r.cand && !r.cand.includes(t))) return { ok: false, error: "その人には投票できません" };
+        r.votes[pid] = t; tryResolve(s, false); return { ok: true };
+      }
+      case "forceTally":
+        if (!isHost || s.phase !== "vote") return { ok: false };
+        tryResolve(s, true); return { ok: true };
+      case "guess": {
+        if (s.phase !== "guess" || pid !== r.accused) return { ok: false };
+        const g = String(a.text || "").trim().slice(0, 30);
+        if (!g) return { ok: false, error: "答えを入れてください" };
+        r.guess = g;
+        const ok = [r.maj, ...(r.majAlt || [])].some((w) => norm(w) === norm(g));
+        if (ok) finish(s, "min", `${s.players[pid].name}さんが多数派のお題「${r.maj}」を当てたため、少数派の逆転勝ち`);
+        else s.phase = "judge";
+        return { ok: true };
+      }
+      case "judge":
+        if (!isHost || s.phase !== "judge") return { ok: false };
+        if (a.correct) finish(s, "min", `「${r.guess}」を当たりと判定。少数派の逆転勝ち`);
+        else finish(s, "maj", `「${r.guess}」ははずれ（正解は「${r.maj}」）。多数派の勝ち`);
+        return { ok: true };
+      case "kick":
+        if (!isHost || !s.players[a.pid] || s.players[a.pid].online) return { ok: false };
+        if (s.round && s.round.roles[a.pid] && s.phase !== "result") return { ok: false, error: "遊んでいる途中の人は外せません" };
+        delete s.players[a.pid]; return { ok: true };
+    }
+    return { ok: false };
+  }
+
+  /** その人に見せてよい形に削る（他人のお題と役は結果まで見せない） */
+  function viewFor(s, pid) {
+    const v = JSON.parse(JSON.stringify(s));
+    const r = v.round;
+    if (r && v.phase !== "result") {
+      const mine = r.roles[pid];
+      r.myRole = mine || null; r.myWord = mine ? r.words[pid] : null;
+      r.players = Object.keys(r.roles);
+      delete r.words; delete r.maj; delete r.min; delete r.majAlt;
+      r.roles = mine ? { [pid]: mine } : {};
+      if (!v.settings.tell) delete r.myRole, r.myRoleHidden = !!mine;
+      if (mine === "blank") r.myRole = "blank";  // 白紙役は自分が白紙なのは分かる
+      if (v.phase === "vote") r.votedCount = Object.keys(r.votes).length, r.myVote = r.votes[pid] || null, r.votes = {};
+    } else if (r) r.players = Object.keys(r.roles);
+    v.used = [];
+    return v;
+  }
+
+  function act(a) {
+    if (!state) return;
+    if (mode === "client") { hostConn && hostConn.open && hostConn.send({ type: "action", action: a }); return; }
+    const r = applyAction(state, a, myPid);
+    if (r.ok) { if (r.note) toast(r.note); commit(); } else if (r.error) toast(r.error);
+  }
+  function commit() { state.seq++; broadcast(); view = viewFor(state, myPid); render(); }
+  function broadcast() {
+    if (mode !== "host") return;
+    conns.forEach((c) => c.open && c._pid && c.send({ type: "state", state: viewFor(state, c._pid), now: Date.now() }));
+  }
+
+  // ---------- 通信 ----------
+  function genCode() { const A = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; return Array.from({ length: 6 }, () => A[Math.floor(Math.random() * A.length)]).join(""); }
+  function myName() { return ($("#nameInput").value.trim() || "名無し").slice(0, 12); }
+
+  function startHost() {
+    if (!window.Peer) return lobbyMsg("通信ライブラリが読み込めませんでした。再読み込みしてください。");
+    roomCode = genCode();
+    lobbyMsg("部屋を作っています…");
+    peer = new Peer(PEER_PREFIX + roomCode);
+    peer.on("open", () => {
+      mode = "host";
+      state = newState(myName());
+      setInterval(tick, 500);
+      enterRoom();
+    });
+    peer.on("connection", (c) => {
+      conns.push(c);
+      c.on("data", (m) => onHostData(c, m));
+      c.on("close", () => {
+        conns = conns.filter((x) => x !== c);
+        if (c._pid && state.players[c._pid] && !conns.some((x) => x._pid === c._pid)) {
+          state.players[c._pid].online = false;
+          if (state.phase === "vote") tryResolve(state, false);
+          commit();
+        }
+      });
+    });
+    peer.on("disconnected", () => { try { peer.reconnect(); } catch {} });
+    peer.on("error", (e) => {
+      if (e.type === "unavailable-id") { lobbyMsg("部屋コードが重なりました。もう一度押してください"); return; }
+      toast("接続エラー: " + e.type); lobbyMsg("接続エラー: " + e.type);
+    });
+  }
+  function tick() {
+    if (state && state.phase === "talk" && Date.now() >= state.round.endsAt) { state.phase = "vote"; commit(); return; }
+    if (view && view.phase === "talk") renderTimer();
+  }
+  function onHostData(c, m) {
+    if (!m || typeof m !== "object") return;
+    if (m.type === "hello") {
+      c._pid = String(m.pid).slice(0, 20);
+      const name = String(m.name || "名無し").slice(0, 12);
+      const p = state.players[c._pid];
+      if (p) { p.online = true; p.name = name; }
+      else state.players[c._pid] = { name, online: true, order: Date.now(), room: { games: 0, wins: 0 }, stats: null };
+      if (m.stats) state.players[c._pid].stats = m.stats;
+      commit();
+    } else if (m.type === "stats") {
+      if (c._pid && state.players[c._pid]) { state.players[c._pid].stats = m.stats; commit(); }
+    } else if (m.type === "action" && c._pid) {
+      const r = applyAction(state, m.action || {}, c._pid);
+      if (r.ok) { if (r.note) toastAll(r.note); commit(); } else if (r.error) c.send({ type: "error", error: r.error });
+    }
+  }
+  function toastAll(t) { toast(t); conns.forEach((c) => c.open && c.send({ type: "toast", text: t })); }
+  function startClient(code) {
+    if (!window.Peer) return lobbyMsg("通信ライブラリが読み込めませんでした。再読み込みしてください。");
+    roomCode = code;
+    lobbyMsg("つないでいます…");
+    peer = new Peer();
+    peer.on("open", () => {
+      hostConn = peer.connect(PEER_PREFIX + code, { reliable: true });
+      hostConn.on("open", () => { mode = "client"; hostConn.send({ type: "hello", pid: myPid, name: myName(), stats: publicStats(loadStats()) }); });
+      hostConn.on("data", (m) => {
+        if (m.type === "state") {
+          const first = !state;
+          state = m.state; view = m.state; clockOffset = m.now - Date.now();
+          if (first) { enterRoom(); setInterval(() => view && view.phase === "talk" && renderTimer(), 500); }
+          else render();
+        } else if (m.type === "error" || m.type === "toast") toast(m.error || m.text);
+      });
+      hostConn.on("close", () => { toast("部屋との接続が切れました。再読み込みすると入り直せます"); $("#roomInfo").classList.add("lost"); });
+    });
+    peer.on("error", (e) => lobbyMsg(e.type === "peer-unavailable" ? "その部屋は見つかりません（部屋を作った人がページを閉じると部屋は消えます）" : "接続エラー: " + e.type));
+  }
+
+  // ---------- 画面 ----------
+  function lobbyMsg(t) { $("#lobbyMsg").textContent = t; }
+  let toastTimer;
+  function toast(t) { const el = $("#toast"); el.textContent = t; el.classList.remove("hidden"); clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.add("hidden"), 2800); }
+  function inviteUrl() { return location.origin + location.pathname + "?r=" + roomCode; }
+
+  function enterRoom() {
+    localStorage.setItem(LS.name, myName());
+    $("#lobby").classList.add("hidden");
+    $("#room").classList.remove("hidden");
+    $("#roomInfo").innerHTML = `部屋 <code>${roomCode}</code> <button id="btnCopyUrl" class="primary small">招待URLをコピー</button>`;
+    $("#btnCopyUrl").onclick = copyUrl;
+    history.replaceState(null, "", "?r=" + roomCode);
+    if (mode === "host") view = viewFor(state, myPid);
+    render();
+  }
+  function copyUrl() {
+    const url = inviteUrl();
+    (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => toast("招待URLをコピーしました"), () => prompt("このURLを送ってください", url));
+  }
+  const nm = (pid) => esc(view.players[pid]?.name || "?");
+  const isHost = () => mode === "host";
+
+  function render() {
+    if (!view) return;
+    renderPlayers(); renderSettings(); renderStage();
+  }
+  function renderPlayers() {
+    const pids = Object.keys(view.players).sort((a, b) => view.players[a].order - view.players[b].order);
+    $("#playerCount").textContent = `${pids.filter((p) => view.players[p].online).length}人`;
+    const r = view.round;
+    $("#playerList").innerHTML = pids.map((p) => {
+      const pl = view.players[p], st = pl.stats;
+      let mark = "";
+      if (view.phase === "result" && r && r.roles[p]) mark = `<span class="tag ${r.roles[p]}">${SIDE_JA[r.roles[p]]}</span>`;
+      else if (r && r.players && !r.players.includes(p) && view.phase !== "wait") mark = `<span class="tag off">観戦</span>`;
+      const kick = isHost() && !pl.online && p !== myPid ? ` <button class="mini" data-kick="${p}" title="一覧から外す">×</button>` : "";
+      return `<tr class="${pl.online ? "" : "offline"} ${p === myPid ? "me" : ""}">
+        <td>${pl.online ? "" : "💤"}${esc(pl.name)}${p === myPid ? "（自分）" : ""} ${mark}${kick}</td>
+        <td>${pl.room.wins}/${pl.room.games}</td>
+        <td>${st ? `${pct(st.wins, st.games)}<small> ${st.games}戦</small>` : "—"}</td>
+        <td>${st ? `${pct(st.minW, st.minG)}<small> ${st.minG}戦</small>` : "—"}</td></tr>`;
+    }).join("");
+    document.querySelectorAll("[data-kick]").forEach((b) => (b.onclick = () => act({ type: "kick", pid: b.dataset.kick })));
+  }
+
+  function renderSettings() {
+    const s = view.settings, can = isHost() && ["wait", "result"].includes(view.phase);
+    $("#settingsNote").textContent = isHost() ? (can ? "" : "（ラウンド中は変えられません）") : "（部屋を作った人が変えられます）";
+    const counts = {}; window.ODAI.forEach((o) => (counts[o.g] = (counts[o.g] || 0) + 1));
+    const dis = can ? "" : "disabled";
+    const n = pool(view).length;
+    $("#settingsBox").innerHTML = `
+      <label class="row">話し合いの時間 <select id="setMin" ${dis}>${[1, 2, 3, 4, 5, 6, 7, 8, 10, 15].map((m) => `<option value="${m}" ${m === s.minutes ? "selected" : ""}>${m}分</option>`).join("")}</select></label>
+      <label class="row">少数派の人数 <select id="setMinority" ${dis}><option value="1" ${s.minority === 1 ? "selected" : ""}>1人</option><option value="2" ${s.minority === 2 ? "selected" : ""}>2人（5人以上のとき）</option></select></label>
+      <label class="row">難しさ <select id="setLevel" ${dis}>${[["both", "両方"], ["易", "易しい"], ["難", "難しい"]].map(([v, t]) => `<option value="${v}" ${s.level === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      <label class="row"><input type="checkbox" id="setBlank" ${s.blank ? "checked" : ""} ${dis}> 白紙役を1人入れる（少数派1人なら5人以上、2人なら7人以上のとき）</label>
+      <label class="row"><input type="checkbox" id="setTell" ${s.tell ? "checked" : ""} ${dis}> 自分が多数派か少数派かを本人に知らせる</label>
+      <div class="genres"><div class="label">ジャンル <small>（出せるお題 ${n}組）</small></div>
+        ${GENRES.map((g) => `<label class="chip ${s.genres[g] ? "on" : ""}"><input type="checkbox" data-genre="${esc(g)}" ${s.genres[g] ? "checked" : ""} ${dis}>${esc(g)} <small>${counts[g]}</small></label>`).join("")}
+      </div>`;
+    if (!can) return;
+    const send = (patch) => act({ type: "settings", settings: patch });
+    $("#setMin").onchange = (e) => send({ minutes: Number(e.target.value) });
+    $("#setMinority").onchange = (e) => send({ minority: Number(e.target.value) });
+    $("#setLevel").onchange = (e) => send({ level: e.target.value });
+    $("#setBlank").onchange = (e) => send({ blank: e.target.checked });
+    $("#setTell").onchange = (e) => send({ tell: e.target.checked });
+    document.querySelectorAll("[data-genre]").forEach((c) => (c.onchange = () => send({ genres: { [c.dataset.genre]: c.checked } })));
+  }
+
+  function renderTimer() {
+    const el = $("#timer"); if (!el || !view.round) return;
+    const left = Math.max(0, view.round.endsAt - (Date.now() + clockOffset));
+    const sec = Math.ceil(left / 1000);
+    el.textContent = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+    el.classList.toggle("warn", sec <= 30);
+  }
+
+  function renderStage() {
+    const v = view, r = v.round, st = $("#stage");
+    const inRound = r && r.players && r.players.includes(myPid);
+    if (v.phase === "wait") {
+      const online = Object.values(v.players).filter((p) => p.online).length;
+      st.innerHTML = `<h2>待合室</h2>
+        <p>招待URLを通話中のみんなに送ってください。3人から遊べます。</p>
+        <div class="invite"><input readonly value="${esc(inviteUrl())}" id="inviteBox"><button id="btnCopy2" class="primary">コピー</button></div>
+        ${isHost() ? `<button id="btnStart" class="big primary" ${online < 3 ? "disabled" : ""}>ゲームを始める（${online}人）</button>${online < 3 ? `<p class="hint">あと${3 - online}人集まると始められます</p>` : ""}`
+          : `<p class="hint">部屋を作った人が始めるのを待っています…</p>`}`;
+      $("#btnCopy2").onclick = copyUrl;
+      $("#inviteBox").onclick = (e) => e.target.select();
+      if ($("#btnStart")) $("#btnStart").onclick = () => act({ type: "start" });
+      return;
+    }
+    const head = `<div class="round-head">第${r.no}ラウンド <span class="tag">${esc(r.genre)}</span><span class="tag">${r.level === "易" ? "易しい" : "難しい"}</span>${r.nMin > 1 ? `<span class="tag">少数派${r.nMin}人</span>` : ""}${r.nBlank ? `<span class="tag">白紙役あり</span>` : ""}${isHost() && v.phase !== "result" ? `<button class="mini abort" id="btnAbort">このラウンドを中止</button>` : ""}</div>`;
+    const myWordBox = () => {
+      if (!inRound) return `<p class="hint">このラウンドは観戦です。次のラウンドから参加できます。</p>`;
+      const w = r.myRole === "blank" ? "（白紙）" : r.myWord;
+      const side = r.myRole ? `<div class="side-note ${r.myRole}">あなたは<b>${SIDE_JA[r.myRole]}</b>${r.myRole === "blank" ? "（少数派の味方。お題が無いことを隠して話を合わせよう）" : ""}</div>` : "";
+      return `<div class="word-box"><div class="label">あなたのお題</div>
+        <div class="word ${hideWord ? "hidden-word" : ""}" id="myWord">${hideWord ? "タップで表示" : esc(w)}</div>
+        <button class="mini" id="btnHide">${hideWord ? "表示する" : "隠す"}</button>${side}</div>`;
+    };
+    setTimeout(() => { const b = $("#btnAbort"); if (b) b.onclick = () => confirm("このラウンドを中止して待合室に戻りますか？（勝ち負けは数えません）") && act({ type: "toWait" }); });
+    const bindHide = () => { const b = $("#btnHide"); if (b) b.onclick = () => { hideWord = !hideWord; renderStage(); }; const w = $("#myWord"); if (w) w.onclick = () => { if (hideWord) { hideWord = false; renderStage(); } }; };
+
+    if (v.phase === "talk") {
+      st.innerHTML = head + myWordBox() + `
+        <div class="timer-box"><div id="timer" class="timer"></div>
+          <button id="btnExtend" class="primary">＋1分 延長</button>
+          ${isHost() ? `<button id="btnToVote" class="ghost">話し合いを終えて投票へ</button>` : ""}</div>
+        <p class="hint">お題そのものを言うのは禁止。時間になると投票に進みます。</p>`;
+      bindHide();
+      $("#btnExtend").onclick = () => act({ type: "extend" });
+      if ($("#btnToVote")) $("#btnToVote").onclick = () => confirm("投票に進みますか？") && act({ type: "toVote" });
+      renderTimer();
+      return;
+    }
+    if (v.phase === "vote") {
+      const cands = (r.cand || r.players).filter((p) => p !== myPid);
+      const total = r.players.filter((p) => v.players[p]?.online).length;
+      st.innerHTML = head + myWordBox() + `
+        <h2>${r.runoff ? "決選投票" : "投票"}</h2>
+        ${r.runoff ? `<p>同票だった人だけが対象です。それでも同票なら少数派の勝ち。</p>` : `<p>少数派だと思う人を選んでください。全員が入れたら開票します（入れ直しは開票まで可）。</p>`}
+        ${inRound ? `<div class="vote-list">${cands.map((p) => `<button class="vote ${r.myVote === p ? "chosen" : ""}" data-vote="${p}">${nm(p)}</button>`).join("")}</div>` : ""}
+        <p class="hint">投票済み ${r.votedCount}/${total}人</p>
+        ${isHost() ? `<button id="btnForce" class="ghost">未投票の人を待たずに開票</button>` : ""}`;
+      bindHide();
+      document.querySelectorAll("[data-vote]").forEach((b) => (b.onclick = () => act({ type: "vote", target: b.dataset.vote })));
+      if ($("#btnForce")) $("#btnForce").onclick = () => confirm("今の票で開票しますか？") && act({ type: "forceTally" });
+      return;
+    }
+    const tallyHtml = () => {
+      if (!r.tally) return "";
+      return Object.entries(r.tally).map(([k, t]) => `<div class="tally"><b>${k === "runoff" ? "決選投票" : "投票"}</b> ${Object.entries(t).sort((a, b) => b[1] - a[1]).map(([p, c]) => `${nm(p)} ${c}票`).join("、")}</div>`).join("");
+    };
+    if (v.phase === "guess" || v.phase === "judge") {
+      const me = r.accused === myPid;
+      st.innerHTML = head + myWordBox() + tallyHtml() + `
+        <h2>逆転のチャンス</h2>
+        <p>${nm(r.accused)}さんが追放されました。${nm(r.accused)}さんは少数派側でした！</p>
+        ${v.phase === "guess"
+          ? me ? `<p>多数派のお題を当てれば逆転勝ちです。</p><div class="invite"><input id="guessInput" maxlength="30" placeholder="多数派のお題は？"><button id="btnGuess" class="primary">答える</button></div>`
+            : `<p class="hint">${nm(r.accused)}さんが多数派のお題を考えています…</p>`
+          : `<p>答え：<b class="big-text">「${esc(r.guess)}」</b></p><p class="hint">自動では一致しませんでした。言い方の違いなら当たりにしてください。</p>
+             ${isHost() ? `<button id="btnOk" class="primary">当たり（少数派の逆転勝ち）</button> <button id="btnNg" class="ghost">はずれ（多数派の勝ち）</button>` : `<p class="hint">部屋を作った人が判定します…</p>`}`}`;
+      bindHide();
+      if ($("#btnGuess")) { const go = () => act({ type: "guess", text: $("#guessInput").value }); $("#btnGuess").onclick = go; $("#guessInput").onkeydown = (e) => e.key === "Enter" && !e.isComposing && go(); $("#guessInput").focus(); }
+      if ($("#btnOk")) { $("#btnOk").onclick = () => act({ type: "judge", correct: true }); $("#btnNg").onclick = () => act({ type: "judge", correct: false }); }
+      return;
+    }
+    if (v.phase === "result") {
+      recordResult(v);
+      const mySide = r.roles[myPid] ? (r.roles[myPid] === "maj" ? "maj" : "min") : null;
+      const banner = r.winner === "maj" ? "多数派の勝ち" : "少数派の勝ち";
+      st.innerHTML = head + `
+        <div class="result ${r.winner}"><div class="banner">${banner}</div>
+          ${mySide ? `<div class="you">${mySide === r.winner ? "あなたの勝ち！" : "あなたの負け…"}</div>` : ""}
+          <p>${esc(r.reason)}</p></div>
+        <div class="odai-reveal"><div><span class="tag maj">多数派</span> <b>${esc(r.maj)}</b></div><div><span class="tag min">少数派</span> <b>${esc(r.min)}</b></div></div>
+        <table class="reveal"><thead><tr><th>名前</th><th>お題</th><th>役</th></tr></thead><tbody>
+          ${r.players.map((p) => `<tr><td>${nm(p)}</td><td>${r.roles[p] === "blank" ? "（白紙）" : esc(r.words[p])}</td><td><span class="tag ${r.roles[p]}">${SIDE_JA[r.roles[p]]}</span></td></tr>`).join("")}
+        </tbody></table>
+        ${tallyHtml()}
+        ${isHost() ? `<div class="btns"><button id="btnNext" class="big primary">次のラウンド</button> <button id="btnWait" class="ghost">待合室へ戻る</button></div>` : `<p class="hint">部屋を作った人が次のラウンドを始めます。</p>`}`;
+      if ($("#btnNext")) { $("#btnNext").onclick = () => act({ type: "start" }); $("#btnWait").onclick = () => act({ type: "toWait" }); }
+    }
+  }
+
+  // ---------- 起動 ----------
+  $("#btnRules").onclick = () => $("#rulesModal").classList.remove("hidden");
+  document.querySelectorAll("[data-close]").forEach((b) => (b.onclick = () => b.closest(".modal").classList.add("hidden")));
+  $("#nameInput").value = localStorage.getItem(LS.name) || "";
+  const qr = (new URLSearchParams(location.search).get("r") || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
+  if (qr) {
+    $("#createBox").classList.add("hidden"); $("#joinBox").classList.remove("hidden");
+    $("#joinCodeShow").textContent = qr;
+  }
+  const needName = () => { if (!$("#nameInput").value.trim()) { lobbyMsg("名前を入れてください"); $("#nameInput").focus(); return false; } return true; };
+  $("#btnCreate").onclick = () => needName() && startHost();
+  $("#btnJoin").onclick = () => needName() && startClient(qr);
+  $("#nameInput").onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) (qr ? $("#btnJoin") : $("#btnCreate")).click(); };
+
+  // 動作確認用（ブラウザのコンソールから状態を見る）
+  window.wordWolf = { state: () => state, view: () => view, act, stats: loadStats, mode: () => mode, pid: () => myPid };
+})();
