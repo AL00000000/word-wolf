@@ -4,6 +4,8 @@
 検査:
   - 欄の数・難易度（易/難）・同じ組の重複
   - 片方の語がもう片方を文字として含む組（例: ミュウ／ミュウツー）は警告
+  - ジャンル「ポケモン」で、2匹が同じ進化系（進化前後・分岐進化どうし）ならエラー
+    （2026-12-09 本人「進化前後は無しにして ぜんぶ省いて」。進化系の表は tools/evo_chain.json。PokeAPI の CSV から作った）
   - ジャンル「ポケモン」の語が、ポケモンクイズ（../easy-hayaoshi-quiz）の答えにあるか
     （ポケモンのお題はクイズの答えから選ぶ方針。クイズのフォルダが無ければこの検査は飛ばす）
 番号（id）は odai.txt の行順。消すときはジャンルを「削除」にする（番号がずれないように）。
@@ -25,6 +27,8 @@ if os.path.isdir(quiz):
                 continue
             if name.startswith("08_pokemon") or c[0].startswith("ポケモン"):
                 poke.add(c[2].strip())
+
+evo = json.load(open(os.path.join(here, "evo_chain.json"), encoding="utf-8"))  # 日本語名 -> 進化系の番号
 
 items, errors, warns, seen = [], [], [], set()
 n = 0
@@ -48,6 +52,8 @@ for no, line in enumerate(open(os.path.join(root, "data", "odai.txt"), encoding=
     seen.add(key)
     if a in b or b in a:
         warns.append(f"{no}行目: 片方がもう片方を含む: {a}／{b}")
+    if genre == "ポケモン" and a in evo and b in evo and evo[a] == evo[b]:
+        errors.append(f"{no}行目: 同じ進化系どうし（進化前後は不可）: {a}／{b}")
     if genre == "ポケモン" and poke is not None:
         for w in (a, b):
             if w not in poke:
