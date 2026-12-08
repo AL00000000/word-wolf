@@ -201,6 +201,15 @@
         r.pick = { pid: t, at: Date.now(), n: (r.pick ? r.pick.n : 0) + 1 };
         return { ok: true, note: `${s.players[t].name}さん、何か言って！` };
       }
+      case "done": {
+        // 話し合いを終える：押した人を数え（もう一度押すと取り消し）、遊んでいる全員が押したら投票へ
+        if (s.phase !== "talk" || !r.roles[pid]) return { ok: false };
+        r.done = r.done || {};
+        if (r.done[pid]) delete r.done[pid]; else r.done[pid] = true;
+        const vs = voters(s);
+        if (vs.every((p) => r.done[p])) { s.phase = "vote"; return { ok: true, note: "全員が話し合いを終えました。投票へ" }; }
+        return { ok: true, note: r.done[pid] ? `${s.players[pid].name}さんが話し合いを終えたいそうです（${vs.filter((p) => r.done[p]).length}/${vs.length}）` : "" };
+      }
       case "toVote":
         if (!isHost || s.phase !== "talk") return { ok: false };
         s.phase = "vote"; return { ok: true };
@@ -259,7 +268,7 @@
     if (!state) return;
     if (mode === "client") { hostConn && hostConn.open && hostConn.send({ type: "action", action: a }); return; }
     const r = applyAction(state, a, myPid);
-    if (r.ok) { if (r.note) a.type === "pick" ? toastAll(r.note) : toast(r.note); commit(); } else if (r.error) toast(r.error);
+    if (r.ok) { if (r.note) ["pick", "done", "next"].includes(a.type) ? toastAll(r.note) : toast(r.note); commit(); } else if (r.error) toast(r.error);
   }
   function commit() { state.seq++; broadcast(); view = viewFor(state, myPid); render(); }
   function broadcast() {
@@ -566,17 +575,24 @@
     setTimeout(() => { const b = $("#btnAbort"); if (b) b.onclick = () => confirm("このラウンドを中止して待合室に戻りますか？（勝ち負けは数えません）") && act({ type: "toWait" }); });
     const bindHide = () => { const b = $("#btnHide"); if (b) b.onclick = () => { hideWord = !hideWord; renderStage(); }; const w = $("#myWord"); if (w) w.onclick = () => { if (hideWord) { hideWord = false; renderStage(); } }; };
 
+    const doneBtn = () => {
+      if (!inRound) return "";
+      const vs = r.players.filter((p) => v.players[p]?.online), k = vs.filter((p) => r.done && r.done[p]).length, mine = !!(r.done && r.done[myPid]);
+      return `<button id="btnDone" class="${mine ? "chosen" : "ghost"}">${mine ? "話し合いを終える（取り消す）" : "話し合いを終える"} ${k}/${vs.length}</button>`;
+    };
     if (v.phase === "talk" && r.mode === "laps") {
       const n = r.speakOrder.length, cur = r.speakOrder[r.turn % n], lap = Math.floor(r.turn / n) + 1;
       st.innerHTML = head + myWordBox() + `
         <div class="pick-box ${cur === myPid ? "me" : ""} ${r.turn !== lastTurn ? "flash" : ""}">🎤 <b>${nm(cur)}</b>さんの番${cur === myPid ? "（あなたです）" : ""}<div class="lap">${lap}周目 / ${r.laps}周　${(r.turn % n) + 1}人目 / ${n}人</div></div>
         <ol class="speak-order">${r.speakOrder.map((p, i) => `<li class="${p === cur ? "now" : i < r.turn % n ? "done" : ""} ${v.players[p]?.online ? "" : "offline"}">${nm(p)}</li>`).join("")}</ol>
         <div class="timer-box"><button id="btnNext" class="big primary">話し終えた → 次の人へ</button>
-          ${isHost() ? `<button id="btnToVote" class="ghost">話し合いを終えて投票へ</button>` : ""}</div>
-        <p class="hint">お題そのものを言うのは禁止。一人ずつ順番に話し、${r.laps}周したら投票に進みます。「次の人へ」は誰でも押せます（接続の切れた人は飛ばします）。</p>`;
+          ${doneBtn()}
+          ${isHost() ? `<button id="btnToVote" class="ghost">今すぐ投票へ</button>` : ""}</div>
+        <p class="hint">お題そのものを言うのは禁止。一人ずつ順番に話し、${r.laps}周するか、全員が「話し合いを終える」を押すと投票に進みます。「次の人へ」は誰でも押せます（接続の切れた人は飛ばします）。</p>`;
       bindHide();
       $("#btnNext").onclick = () => act({ type: "next" });
       if ($("#btnToVote")) $("#btnToVote").onclick = () => confirm("投票に進みますか？") && act({ type: "toVote" });
+      if ($("#btnDone")) $("#btnDone").onclick = () => act({ type: "done" });
       lastTurn = r.turn;
       return;
     }
@@ -585,14 +601,16 @@
         <div class="timer-box"><div id="timer" class="timer"></div>
           <button id="btnExtend" class="primary">＋1分 延長</button>
           <button id="btnPick" class="ghost">🎲 話す人を指名</button>
-          ${isHost() ? `<button id="btnToVote" class="ghost">話し合いを終えて投票へ</button>` : ""}</div>
+          ${doneBtn()}
+          ${isHost() ? `<button id="btnToVote" class="ghost">今すぐ投票へ</button>` : ""}</div>
         ${r.pick ? `<div class="pick-box ${r.pick.pid === myPid ? "me" : ""} ${r.pick.n !== lastPickN ? "flash" : ""}">🎤 <b>${nm(r.pick.pid)}</b>さん、何か言って！${r.pick.pid === myPid ? "（あなたです）" : ""}</div>` : ""}
-        <p class="hint">お題そのものを言うのは禁止。時間になると投票に進みます。「話す人を指名」は誰でも押せます（まだ当たっていない人から選びます）。</p>`;
+        <p class="hint">お題そのものを言うのは禁止。時間になるか、全員が「話し合いを終える」を押すと投票に進みます。「話す人を指名」は誰でも押せます（まだ当たっていない人から選びます）。</p>`;
       bindHide();
       $("#btnPick").onclick = () => act({ type: "pick" });
       if (r.pick) lastPickN = r.pick.n;
       $("#btnExtend").onclick = () => act({ type: "extend" });
       if ($("#btnToVote")) $("#btnToVote").onclick = () => confirm("投票に進みますか？") && act({ type: "toVote" });
+      if ($("#btnDone")) $("#btnDone").onclick = () => act({ type: "done" });
       renderTimer();
       return;
     }

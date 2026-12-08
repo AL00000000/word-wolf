@@ -105,3 +105,4 @@ table.reveal { margin: 10px 0; }
 .speak-order li.now { background: var(--accent); color: #fff; font-weight: bold; }
 .speak-order li.done { opacity: .5; }
 .speak-order li.offline { text-decoration: line-through; opacity: .4; }
+#btnDone.chosen { border: 2px solid var(--accent); background: #fde9dd; color: var(--accent-dark); font-weight: bold; }
