@@ -58,6 +58,13 @@
     const genres = {}; GENRES.forEach((g) => (genres[g] = !DEFAULT_OFF.includes(g)));
     return { talkMode: "time", minutes: 3, laps: 2, minority: 1, blank: false, tell: false, level: "both", genres };
   }
+  // ポケモン版のURL（?pokemon）で部屋を作ると、ジャンルはポケモンだけで始まる（保存はしない。設定を変えれば保存される）
+  const POKEMON_URL = new URLSearchParams(location.search).has("pokemon");
+  function pokemonSettings() {
+    const s = loadSettings(), genres = {};
+    GENRES.forEach((g) => (genres[g] = g === "ポケモン"));
+    return { ...s, genres };
+  }
   function loadSettings() {
     const d = defaultSettings();
     try {
@@ -70,7 +77,7 @@
   function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
   function newState(hostName) {
     return {
-      seq: 0, phase: "wait", roundNo: 0, used: [], settings: loadSettings(),
+      seq: 0, phase: "wait", roundNo: 0, used: [], settings: POKEMON_URL ? pokemonSettings() : loadSettings(),
       players: { [myPid]: { name: hostName, online: true, order: 0, room: { games: 0, wins: 0 }, stats: publicStats(loadStats()) } },
       round: null,
     };
@@ -673,6 +680,7 @@
   $("#btnRules").onclick = () => $("#rulesModal").classList.remove("hidden");
   document.querySelectorAll("[data-close]").forEach((b) => (b.onclick = () => b.closest(".modal").classList.add("hidden")));
   $("#nameInput").value = localStorage.getItem(LS.name) || "";
+  if (POKEMON_URL) { document.title = "ワードウルフ（ポケモン版）"; const h = document.querySelector("h1"); if (h) h.textContent = "ワードウルフ（ポケモン版）"; }
   const qr = (new URLSearchParams(location.search).get("r") || "").toUpperCase().replace(/[^A-Z0-9]/g, "");
   if (qr) {
     $("#createBox").classList.add("hidden"); $("#joinBox").classList.remove("hidden");
