@@ -254,7 +254,9 @@
       const mine = r.roles[pid];
       r.myRole = mine || null; r.myWord = mine ? r.words[pid] : null;
       r.players = Object.keys(r.roles);
-      delete r.words; delete r.maj; delete r.min; delete r.majAlt;
+      const keepOdai = v.phase === "judge";  // 逆転の答えが出たら、判定のために両方のお題を全員に見せる
+      delete r.words; delete r.majAlt;
+      if (!keepOdai) { delete r.maj; delete r.min; }
       r.roles = mine ? { [pid]: mine } : {};
       if (!v.settings.tell) delete r.myRole, r.myRoleHidden = !!mine;
       if (mine === "blank") r.myRole = "blank";  // 白紙役は自分が白紙なのは分かる
@@ -640,7 +642,9 @@
         ${v.phase === "guess"
           ? me ? `<p>多数派のお題を当てれば逆転勝ちです。</p><div class="invite"><input id="guessInput" maxlength="30" placeholder="多数派のお題は？"><button id="btnGuess" class="primary">答える</button></div>`
             : `<p class="hint">${nm(r.accused)}さんが多数派のお題を考えています…</p>`
-          : `<p>答え：<b class="big-text">「${esc(r.guess)}」</b></p><p class="hint">自動では一致しませんでした。言い方の違いなら当たりにしてください。</p>
+          : `<p>${nm(r.accused)}さんの答え：<b class="big-text">「${esc(r.guess)}」</b></p>
+             <div class="odai-reveal"><div><span class="tag maj">多数派（正解）</span> <b>${esc(r.maj)}</b></div><div><span class="tag min">少数派</span> <b>${esc(r.min)}</b></div></div>
+             <p class="hint">自動では一致しませんでした。言い方の違いなら当たりにしてください。</p>
              ${isHost() ? `<button id="btnOk" class="primary">当たり（少数派の逆転勝ち）</button> <button id="btnNg" class="ghost">はずれ（多数派の勝ち）</button>` : `<p class="hint">部屋を作った人が判定します…</p>`}`}`;
       bindHide();
       if ($("#btnGuess")) { const go = () => act({ type: "guess", text: $("#guessInput").value }); $("#btnGuess").onclick = go; $("#guessInput").onkeydown = (e) => e.key === "Enter" && !e.isComposing && go(); $("#guessInput").focus(); }
