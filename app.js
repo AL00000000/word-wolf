@@ -237,6 +237,8 @@
         r.guess = g;
         const ok = [r.maj, ...(r.majAlt || [])].some((w) => norm(w) === norm(g));
         if (ok) finish(s, "min", `${s.players[pid].name}さんが多数派のお題「${r.maj}」を当てたため、少数派の逆転勝ち`);
+        // ポケモンのお題は名前が決まっているので、人は判定せず文字の一致だけで決める（ひらがな・カタカナ・全角半角の違いは同じとみなす）
+        else if (r.genre === "ポケモン") finish(s, "maj", `「${g}」ははずれ（正解は「${r.maj}」）。多数派の勝ち（ポケモンのお題は自動判定）`);
         else s.phase = "judge";
         return { ok: true };
       }
@@ -647,7 +649,7 @@
         <h2>逆転のチャンス</h2>
         <p>${nm(r.accused)}さんが追放されました。${nm(r.accused)}さんは少数派側でした！</p>
         ${v.phase === "guess"
-          ? me ? `<p>多数派のお題を当てれば逆転勝ちです。</p><div class="invite"><input id="guessInput" maxlength="30" placeholder="多数派のお題は？"><button id="btnGuess" class="primary">答える</button></div>`
+          ? me ? `<p>多数派のお題を当てれば逆転勝ちです。${r.genre === "ポケモン" ? "ポケモンのお題は自動で判定します（ゲームでの名前どおりに。ひらがなでも可）。" : ""}</p><div class="invite"><input id="guessInput" maxlength="30" placeholder="多数派のお題は？"><button id="btnGuess" class="primary">答える</button></div>`
             : `<p class="hint">${nm(r.accused)}さんが多数派のお題を考えています…</p>`
           : `<p>${nm(r.accused)}さんの答え：<b class="big-text">「${esc(r.guess)}」</b></p>
              <div class="odai-reveal"><div><span class="tag maj">多数派（正解）</span> <b>${esc(r.maj)}</b></div><div><span class="tag min">少数派</span> <b>${esc(r.min)}</b></div></div>
