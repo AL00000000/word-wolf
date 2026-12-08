@@ -98,3 +98,10 @@ table.reveal { margin: 10px 0; }
 .pick-box.me { background: rgba(224, 112, 58, .3); }
 .pick-box.flash { animation: pickflash .9s ease-out; }
 @keyframes pickflash { 0% { transform: scale(1.15); background: rgba(224, 112, 58, .6); } 100% { transform: scale(1); } }
+.pick-box .lap { font-size: 14px; opacity: .8; margin-top: 4px; }
+.speak-order { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; list-style: none; padding: 0; margin: 8px 0; counter-reset: so; }
+.speak-order li { counter-increment: so; padding: 4px 10px; border-radius: 999px; background: rgba(255,255,255,.08); font-size: 14px; }
+.speak-order li::before { content: counter(so) ". "; opacity: .6; }
+.speak-order li.now { background: var(--accent); color: #fff; font-weight: bold; }
+.speak-order li.done { opacity: .5; }
+.speak-order li.offline { text-decoration: line-through; opacity: .4; }

@@ -56,7 +56,7 @@
   // ---------- 設定 ----------
   function defaultSettings() {
     const genres = {}; GENRES.forEach((g) => (genres[g] = !DEFAULT_OFF.includes(g)));
-    return { minutes: 3, minority: 1, blank: false, tell: false, level: "both", genres };
+    return { talkMode: "time", minutes: 3, laps: 2, minority: 1, blank: false, tell: false, level: "both", genres };
   }
   function loadSettings() {
     const d = defaultSettings();
@@ -107,7 +107,10 @@
     s.round = {
       no: s.roundNo, startedAt: Date.now(), odaiId: o.id, genre: o.g, level: o.lv,
       maj, min, majAlt, roles, words, nMin, nBlank,
-      endsAt: Date.now() + s.settings.minutes * 60000,
+      // 話し合いの形式：時間制限式（time）か、順番に話して何周かしたら投票する周回式（laps）
+      mode: s.settings.talkMode === "laps" ? "laps" : "time",
+      endsAt: s.settings.talkMode === "laps" ? null : Date.now() + s.settings.minutes * 60000,
+      speakOrder: shuffle([...pids]), turn: 0, laps: s.settings.laps,
       votes: {}, cand: null, runoff: false, tally: null, accused: null, guess: null, winner: null, reason: "",
     };
     s.phase = "talk";
@@ -162,12 +165,24 @@
         if (!isHost) return { ok: false, error: "設定を変えられるのは部屋を作った人です" };
         const n = { ...s.settings, ...a.settings, genres: { ...s.settings.genres, ...(a.settings.genres || {}) } };
         n.minutes = Math.min(15, Math.max(1, Number(n.minutes) || 3));
+        n.talkMode = n.talkMode === "laps" ? "laps" : "time";
+        n.laps = Math.min(5, Math.max(1, Number(n.laps) || 2));
         n.minority = [1, 2].includes(Number(n.minority)) ? Number(n.minority) : 1;
         s.settings = n; localStorage.setItem(LS.settings, JSON.stringify(n));
         return { ok: true };
       }
+      case "next": {
+        // 周回式：今の人が話し終えたら次の人へ（誰でも押せる）。接続の切れた人は飛ばす。最後の人が終わったら投票へ
+        if (s.phase !== "talk" || r.mode !== "laps") return { ok: false };
+        if (r.lastNextAt && Date.now() - r.lastNextAt < 800) return { ok: false };
+        r.lastNextAt = Date.now();
+        const total = r.speakOrder.length * r.laps;
+        do r.turn++; while (r.turn < total && !s.players[r.speakOrder[r.turn % r.speakOrder.length]]?.online);
+        if (r.turn >= total) { s.phase = "vote"; return { ok: true, note: `${r.laps}周しました。投票へ` }; }
+        return { ok: true, note: `次は${s.players[r.speakOrder[r.turn % r.speakOrder.length]].name}さん` };
+      }
       case "extend":
-        if (s.phase !== "talk") return { ok: false };
+        if (s.phase !== "talk" || r.mode === "laps") return { ok: false };
         r.endsAt = Math.max(r.endsAt, Date.now()) + 60000;
         r.extendedBy = (r.extendedBy || 0) + 1;
         return { ok: true, note: `${s.players[pid]?.name || "?"}さんが1分延長しました` };
@@ -356,7 +371,7 @@
     }
   }
   function tick() {
-    if (state && state.phase === "talk" && Date.now() >= state.round.endsAt) { state.phase = "vote"; commit(); return; }
+    if (state && state.phase === "talk" && state.round.mode !== "laps" && Date.now() >= state.round.endsAt) { state.phase = "vote"; commit(); return; }
     if (view && view.phase === "talk") renderTimer();
   }
   function onHostData(c, m) {
@@ -492,7 +507,10 @@
     const dis = can ? "" : "disabled";
     const n = pool(view).length;
     $("#settingsBox").innerHTML = `
-      <label class="row">話し合いの時間 <select id="setMin" ${dis}>${[1, 2, 3, 4, 5, 6, 7, 8, 10, 15].map((m) => `<option value="${m}" ${m === s.minutes ? "selected" : ""}>${m}分</option>`).join("")}</select></label>
+      <label class="row">話し合いの形式 <select id="setMode" ${dis}><option value="time" ${s.talkMode !== "laps" ? "selected" : ""}>時間制限式</option><option value="laps" ${s.talkMode === "laps" ? "selected" : ""}>順番に何周か話す式</option></select></label>
+      ${s.talkMode === "laps"
+        ? `<label class="row">何周するか <select id="setLaps" ${dis}>${[1, 2, 3, 4, 5].map((m) => `<option value="${m}" ${m === s.laps ? "selected" : ""}>${m}周</option>`).join("")}</select></label>`
+        : `<label class="row">話し合いの時間 <select id="setMin" ${dis}>${[1, 2, 3, 4, 5, 6, 7, 8, 10, 15].map((m) => `<option value="${m}" ${m === s.minutes ? "selected" : ""}>${m}分</option>`).join("")}</select></label>`}
       <label class="row">少数派の人数 <select id="setMinority" ${dis}><option value="1" ${s.minority === 1 ? "selected" : ""}>1人</option><option value="2" ${s.minority === 2 ? "selected" : ""}>2人（5人以上のとき）</option></select></label>
       <label class="row">難しさ <select id="setLevel" ${dis}>${[["both", "両方"], ["易", "易しい"], ["難", "難しい"]].map(([v, t]) => `<option value="${v}" ${s.level === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
       <label class="row"><input type="checkbox" id="setBlank" ${s.blank ? "checked" : ""} ${dis}> 白紙役を1人入れる（少数派1人なら5人以上、2人なら7人以上のとき）</label>
@@ -502,7 +520,9 @@
       </div>`;
     if (!can) return;
     const send = (patch) => act({ type: "settings", settings: patch });
-    $("#setMin").onchange = (e) => send({ minutes: Number(e.target.value) });
+    $("#setMode").onchange = (e) => send({ talkMode: e.target.value });
+    if ($("#setMin")) $("#setMin").onchange = (e) => send({ minutes: Number(e.target.value) });
+    if ($("#setLaps")) $("#setLaps").onchange = (e) => send({ laps: Number(e.target.value) });
     $("#setMinority").onchange = (e) => send({ minority: Number(e.target.value) });
     $("#setLevel").onchange = (e) => send({ level: e.target.value });
     $("#setBlank").onchange = (e) => send({ blank: e.target.checked });
@@ -518,7 +538,7 @@
     el.classList.toggle("warn", sec <= 30);
   }
 
-  let lastPickN = 0;
+  let lastPickN = 0, lastTurn = -1;
   function renderStage() {
     const v = view, r = v.round, st = $("#stage");
     const inRound = r && r.players && r.players.includes(myPid);
@@ -546,6 +566,20 @@
     setTimeout(() => { const b = $("#btnAbort"); if (b) b.onclick = () => confirm("このラウンドを中止して待合室に戻りますか？（勝ち負けは数えません）") && act({ type: "toWait" }); });
     const bindHide = () => { const b = $("#btnHide"); if (b) b.onclick = () => { hideWord = !hideWord; renderStage(); }; const w = $("#myWord"); if (w) w.onclick = () => { if (hideWord) { hideWord = false; renderStage(); } }; };
 
+    if (v.phase === "talk" && r.mode === "laps") {
+      const n = r.speakOrder.length, cur = r.speakOrder[r.turn % n], lap = Math.floor(r.turn / n) + 1;
+      st.innerHTML = head + myWordBox() + `
+        <div class="pick-box ${cur === myPid ? "me" : ""} ${r.turn !== lastTurn ? "flash" : ""}">🎤 <b>${nm(cur)}</b>さんの番${cur === myPid ? "（あなたです）" : ""}<div class="lap">${lap}周目 / ${r.laps}周　${(r.turn % n) + 1}人目 / ${n}人</div></div>
+        <ol class="speak-order">${r.speakOrder.map((p, i) => `<li class="${p === cur ? "now" : i < r.turn % n ? "done" : ""} ${v.players[p]?.online ? "" : "offline"}">${nm(p)}</li>`).join("")}</ol>
+        <div class="timer-box"><button id="btnNext" class="big primary">話し終えた → 次の人へ</button>
+          ${isHost() ? `<button id="btnToVote" class="ghost">話し合いを終えて投票へ</button>` : ""}</div>
+        <p class="hint">お題そのものを言うのは禁止。一人ずつ順番に話し、${r.laps}周したら投票に進みます。「次の人へ」は誰でも押せます（接続の切れた人は飛ばします）。</p>`;
+      bindHide();
+      $("#btnNext").onclick = () => act({ type: "next" });
+      if ($("#btnToVote")) $("#btnToVote").onclick = () => confirm("投票に進みますか？") && act({ type: "toVote" });
+      lastTurn = r.turn;
+      return;
+    }
     if (v.phase === "talk") {
       st.innerHTML = head + myWordBox() + `
         <div class="timer-box"><div id="timer" class="timer"></div>
