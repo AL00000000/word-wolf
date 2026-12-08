@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ワードウルフ</title>
-<link rel="stylesheet" href="style.css?v=5">
+<link rel="stylesheet" href="style.css?v=6">
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 </head>
@@ -34,6 +34,7 @@
   <header class="topbar">
     <div class="brand">ワードウルフ</div>
     <div id="roomInfo" class="room-info"></div>
+    <button id="btnLog" class="ghost">逆転の記録</button>
     <button id="btnRules" class="ghost">ルール</button>
   </header>
   <div class="layout">
@@ -51,6 +52,15 @@
     </aside>
   </div>
 </section>
+
+<div id="logModal" class="modal hidden" role="dialog" aria-modal="true">
+  <div class="modal-box wide">
+    <h2>逆転の記録 <small>（この端末で見たぶん）</small></h2>
+    <p class="hint">追放された少数派が答えた言葉と、その判定です。お題が書いてあるので、遊ぶ前に見るとネタバレになります。</p>
+    <div id="logBody" class="log-body"></div>
+    <div class="modal-buttons"><button id="btnLogCsv" class="ghost">CSVで保存</button> <button data-close class="primary">閉じる</button></div>
+  </div>
+</div>
 
 <div id="rulesModal" class="modal hidden" role="dialog" aria-modal="true">
   <div class="modal-box">
@@ -71,6 +81,6 @@
 <div id="toast" class="toast hidden"></div>
 
 <script src="odai.js?v=12"></script>
-<script src="app.js?v=8"></script>
+<script src="app.js?v=9"></script>
 </body>
 </html>

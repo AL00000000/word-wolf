@@ -7,7 +7,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const LS = { name: "ww_name", pid: "ww_pid", stats: "ww_stats", settings: "ww_settings" };
+  const LS = { name: "ww_name", pid: "ww_pid", stats: "ww_stats", settings: "ww_settings", guesses: "ww_guesses" };
   const PEER_PREFIX = "wordwolf-yt-";
   const DEFAULT_OFF = ["ポケモン", "抽象語", "専門用語"];   // 最初はオフのジャンル
   const GENRES = [...new Set(window.ODAI.map((o) => o.g))];
@@ -45,6 +45,36 @@
     s.seen = [...s.seen, key].slice(-200);
     localStorage.setItem(LS.stats, JSON.stringify(s));
     sendStats();
+  }
+  /** 逆転の答えを、この端末に1回だけ記録する（2026-12-09 本人の依頼。全員の端末がそれぞれ残す） */
+  function recordGuess(v) {
+    const r = v.round;
+    if (!r || v.phase !== "result" || r.guess == null) return;
+    const key = roomCode + "-" + r.no + "-" + r.startedAt;
+    let log; try { log = JSON.parse(localStorage.getItem(LS.guesses)) || []; } catch { log = []; }
+    if (log.some((x) => x.key === key)) return;
+    log.push({ key, at: Date.now(), id: r.odaiId, g: r.genre, lv: r.level, maj: r.maj, min: r.min, guess: r.guess,
+      ok: r.winner === "min", by: r.judgedBy || "", who: v.players[r.accused]?.name || "", me: r.accused === myPid });
+    localStorage.setItem(LS.guesses, JSON.stringify(log.slice(-2000)));
+  }
+  function loadGuesses() { try { return JSON.parse(localStorage.getItem(LS.guesses)) || []; } catch { return []; } }
+  function showLog() {
+    const log = loadGuesses().slice().reverse();
+    const d = (t) => { const x = new Date(t); return `${x.getMonth() + 1}/${x.getDate()} ${x.getHours()}:${String(x.getMinutes()).padStart(2, "0")}`; };
+    const BY = { auto: "自動", host: "部屋を作った人" };
+    $("#logBody").innerHTML = log.length
+      ? `<table class="reveal"><thead><tr><th>日時</th><th>ジャンル</th><th>答えた人</th><th>答え</th><th>正解（多数派）</th><th>判定</th></tr></thead><tbody>
+          ${log.map((x) => `<tr><td>${d(x.at)}</td><td>${esc(x.g)}</td><td>${esc(x.who)}</td><td>${esc(x.guess)}</td><td>${esc(x.maj)}</td><td class="${x.ok ? "ok" : "ng"}">${x.ok ? "当たり" : "はずれ"}<small> ${BY[x.by] || ""}</small></td></tr>`).join("")}
+        </tbody></table>`
+      : `<p>まだ記録はありません。追放された少数派が答えると、ここに残ります。</p>`;
+    $("#logModal").classList.remove("hidden");
+  }
+  function downloadLogCsv() {
+    const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const rows = [["日時", "お題番号", "ジャンル", "難しさ", "多数派", "少数派", "答え", "当たり", "判定", "答えた人"]]
+      .concat(loadGuesses().map((x) => [new Date(x.at).toLocaleString("ja-JP"), x.id, x.g, x.lv, x.maj, x.min, x.guess, x.ok ? 1 : 0, x.by, x.who]));
+    const blob = new Blob(["\ufeff" + rows.map((r) => r.map(q).join(",")).join("\r\n")], { type: "text/csv" });
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "wordwolf_guesses.csv"; a.click();
   }
   function sendStats() {
     const st = publicStats(loadStats());
@@ -236,10 +266,11 @@
         if (!g) return { ok: false, error: "答えを入れてください" };
         r.guess = g;
         const ok = [r.maj, ...(r.majAlt || [])].some((w) => norm(w) === norm(g));
+        r.judgedBy = "auto";
         if (ok) finish(s, "min", `${s.players[pid].name}さんが多数派のお題「${r.maj}」を当てたため、少数派の逆転勝ち`);
         // ポケモンのお題は名前が決まっているので、人は判定せず文字の一致だけで決める（ひらがな・カタカナ・全角半角の違いは同じとみなす）
         else if (r.genre === "ポケモン") finish(s, "maj", `「${g}」ははずれ（正解は「${r.maj}」）。多数派の勝ち（ポケモンのお題は自動判定）`);
-        else s.phase = "judge";
+        else { s.phase = "judge"; r.judgedBy = "host"; }
         return { ok: true };
       }
       case "judge":
@@ -661,7 +692,7 @@
       return;
     }
     if (v.phase === "result") {
-      recordResult(v);
+      recordResult(v); recordGuess(v);
       const mySide = r.roles[myPid] ? (r.roles[myPid] === "maj" ? "maj" : "min") : null;
       const banner = r.winner === "maj" ? "多数派の勝ち" : "少数派の勝ち";
       st.innerHTML = head + `
@@ -679,6 +710,8 @@
   }
 
   // ---------- 起動 ----------
+  $("#btnLog").onclick = showLog;
+  $("#btnLogCsv").onclick = downloadLogCsv;
   $("#btnRules").onclick = () => $("#rulesModal").classList.remove("hidden");
   document.querySelectorAll("[data-close]").forEach((b) => (b.onclick = () => b.closest(".modal").classList.add("hidden")));
   $("#nameInput").value = localStorage.getItem(LS.name) || "";
