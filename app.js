@@ -202,7 +202,7 @@
     if (!max) return;
     const top = Object.keys(tally).filter((p) => tally[p] === max);
     if (top.length > 1) {
-      if (!r.runoff) { r.runoff = true; r.cand = top; r.votes = {}; s.phase = "vote"; return; }
+      if (!r.runoff) { r.runoff = true; r.cand = top; r.votes1 = { ...r.votes }; r.votes = {}; s.phase = "vote"; return; }
       return finish(s, "min", "決選投票でも同票だったため、少数派の勝ち");
     }
     r.accused = top[0];
@@ -576,6 +576,22 @@
   }
   const nm = (pid) => esc(view.players[pid]?.name || "?");
   /** 結果画面の「何が起きたか」を順に並べる（2026-12-09 本人「終わった時に、状況の把握がちょっと難しい」） */
+  // 投票が当たったか（少数派側＝少数派か白紙役に入れたら当たり）。決選投票があれば1回目と決選の両方（2026-12-10 本人「自分の投票が間違っていたか正しかったかをわかりやすくして」）
+  const voteRounds = (r) => (r.votes1 ? [["1回目", r.votes1], ["決選", r.votes || {}]] : [["", r.votes || {}]]);
+  const voteHit = (r, t) => r.roles[t] && r.roles[t] !== "maj";
+  function voteCells(r, p) {
+    return voteRounds(r).map(([lab, vs]) => vs[p] ? `${lab ? `<small>${lab}</small> ` : ""}${nm(vs[p])}<span class="${voteHit(r, vs[p]) ? "ok" : "ng"}">${voteHit(r, vs[p]) ? "○" : "×"}</span>` : "").filter(Boolean).join("<br>") || "—";
+  }
+  function myVoteHtml(r) {
+    if (!r.roles[myPid]) return "";
+    const rows = voteRounds(r).map(([lab, vs]) => {
+      const t = vs[myPid];
+      if (!t) return `<div class="mv none">${lab ? lab + "：" : ""}投票していません</div>`;
+      const hit = voteHit(r, t);
+      return `<div class="mv ${hit ? "hit" : "miss"}"><span class="mark">${hit ? "○" : "×"}</span><span>${lab ? lab + "：" : ""}あなたは<b>${nm(t)}さん</b>に投票 → ${nm(t)}さんは<b>${SIDE_JA[r.roles[t]]}</b>だったので<b>${hit ? "正しい投票" : "間違った投票"}</b></span></div>`;
+    });
+    return `<div class="myvote">${rows.join("")}</div>`;
+  }
   function storyHtml(r, mySide) {
     const L = [];
     const role = (p) => SIDE_JA[r.roles[p]] || "?";
@@ -779,10 +795,11 @@
         <div class="result ${r.winner}"><div class="banner">${banner}</div>
           ${mySide ? `<div class="you">${mySide === r.winner ? "あなたの勝ち！" : "あなたの負け…"}</div>` : ""}
           <p>${esc(r.reason)}</p></div>
+        ${myVoteHtml(r)}
         ${storyHtml(r, mySide)}
         <div class="odai-reveal"><div><span class="tag maj">多数派</span> <b>${esc(r.maj)}</b></div><div><span class="tag min">少数派</span> <b>${esc(r.min)}</b></div></div>
-        <table class="reveal"><thead><tr><th>名前</th><th>お題</th><th>役</th></tr></thead><tbody>
-          ${r.players.map((p) => `<tr><td>${nm(p)}</td><td>${r.roles[p] === "blank" ? "（白紙）" : esc(r.words[p])}</td><td><span class="tag ${r.roles[p]}">${SIDE_JA[r.roles[p]]}</span></td></tr>`).join("")}
+        <table class="reveal"><thead><tr><th>名前</th><th>お題</th><th>役</th><th>投票先</th></tr></thead><tbody>
+          ${r.players.map((p) => `<tr><td>${nm(p)}</td><td>${r.roles[p] === "blank" ? "（白紙）" : esc(r.words[p])}</td><td><span class="tag ${r.roles[p]}">${SIDE_JA[r.roles[p]]}</span></td><td>${voteCells(r, p)}</td></tr>`).join("")}
         </tbody></table>
         ${tallyHtml()}
         ${isHost() ? `<div class="btns"><button id="btnNext" class="big primary">次のラウンド</button> <button id="btnWait" class="ghost">待合室へ戻る</button></div>` : `<p class="hint">部屋を作った人が次のラウンドを始めます。</p>`}`;

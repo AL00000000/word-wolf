@@ -114,3 +114,14 @@ table.reveal { margin: 10px 0; }
 /* 結果画面の経過（2026-12-09） */
 .story { margin: 12px 0; padding: 10px 14px 10px 32px; background: rgba(127,127,127,.08); border-radius: 10px; line-height: 1.9; font-size: 1.05em; }
 .story .side-maj { color: var(--maj); } .story .side-min { color: var(--min); } .story .side-blank { color: var(--blank); }
+
+/* 自分の投票が当たったか */
+.myvote { margin: 10px 0; display: grid; gap: 6px; }
+.myvote .mv { display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 10px; border: 2px solid; font-size: 15px; text-align: left; }
+.myvote .mv .mark { font-size: 30px; font-weight: bold; line-height: 1; }
+.myvote .mv.hit { border-color: var(--maj); background: color-mix(in srgb, var(--maj) 12%, transparent); }
+.myvote .mv.hit .mark, .myvote .mv.hit b:last-child { color: var(--maj); }
+.myvote .mv.miss { border-color: var(--min); background: color-mix(in srgb, var(--min) 12%, transparent); }
+.myvote .mv.miss .mark, .myvote .mv.miss b:last-child { color: var(--min); }
+.myvote .mv.none { border-color: var(--blank); color: var(--blank); }
+table.reveal .ok { color: var(--maj); font-weight: bold; margin-left: 4px; } table.reveal .ng { color: var(--min); font-weight: bold; margin-left: 4px; }
