@@ -6,7 +6,7 @@
   - 片方の語がもう片方を文字として含む組（例: ミュウ／ミュウツー）は警告
   - ジャンル「ポケモン」で、2匹が同じ進化系（進化前後・分岐進化どうし）ならエラー
     （2026-12-09 本人「進化前後は無しにして ぜんぶ省いて」。進化系の表は tools/evo_chain.json。PokeAPI の CSV から作った）
-  - ジャンル「ポケモン」の語が、ポケモンクイズ（../easy-hayaoshi-quiz）の答えにあるか
+  - ジャンル「ポケモン」の語が、ポケモンクイズ（../easy-hayaoshi-quiz）の答えにあるか（2026-12-09 から無くても可。件数だけ出す）
     （ポケモンのお題はクイズの答えから選ぶ方針。クイズのフォルダが無ければこの検査は飛ばす）
 番号（id）は odai.txt の行順。消すときはジャンルを「削除」にする（番号がずれないように）。
 """
@@ -31,6 +31,7 @@ if os.path.isdir(quiz):
 evo = json.load(open(os.path.join(here, "evo_chain.json"), encoding="utf-8"))  # 日本語名 -> 進化系の番号
 
 items, errors, warns, seen = [], [], [], set()
+outside = set()  # クイズの答えにない語（2026-12-09 本人「クイズの答えにない語もいいよ」で、エラーから件数の表示だけに変えた）
 n = 0
 for no, line in enumerate(open(os.path.join(root, "data", "odai.txt"), encoding="utf-8"), 1):
     line = line.rstrip("\n")
@@ -57,7 +58,7 @@ for no, line in enumerate(open(os.path.join(root, "data", "odai.txt"), encoding=
     if genre == "ポケモン" and poke is not None:
         for w in (a, b):
             if w not in poke:
-                errors.append(f"{no}行目: 「{w}」はポケモンクイズの答えにない")
+                outside.add(w)
     split = lambda s: [x.strip() for x in s.split(";") if x.strip()]
     items.append({"id": n, "g": genre, "lv": lv, "a": a, "b": b, "aa": split(alt_a), "ba": split(alt_b)})
 
@@ -75,4 +76,6 @@ for it in items:
     cnt.setdefault(it["g"], [0, 0])[0 if it["lv"] == "易" else 1] += 1
 for g, (e, h) in cnt.items():
     print(f"{g}: {e + h}組（易{e}・難{h}）")
+if outside:
+    print(f"（クイズの答えにない語: {len(outside)}語。2026-12-09 から可）")
 print("合計", len(items), "組" + ("" if poke is not None else "（ポケモンクイズが無いので照合は飛ばした）"))
