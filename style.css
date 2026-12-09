@@ -110,3 +110,6 @@ table.reveal { margin: 10px 0; }
 .log-body { max-height: 60vh; overflow: auto; }
 .log-body td.ok { color: var(--maj); font-weight: bold; }
 .log-body td.ng { color: var(--min); }
+/* 結果画面の経過（2026-12-09） */
+.story { margin: 12px 0; padding: 10px 14px 10px 32px; background: rgba(127,127,127,.08); border-radius: 10px; line-height: 1.9; font-size: 1.05em; }
+.story .side-maj { color: var(--maj); } .story .side-min { color: var(--min); } .story .side-blank { color: var(--blank); }

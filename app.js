@@ -526,6 +526,22 @@
     (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => toast("招待URLをコピーしました"), () => prompt("このURLを送ってください", url));
   }
   const nm = (pid) => esc(view.players[pid]?.name || "?");
+  /** 結果画面の「何が起きたか」を順に並べる（2026-12-09 本人「終わった時に、状況の把握がちょっと難しい」） */
+  function storyHtml(r, mySide) {
+    const L = [];
+    const role = (p) => SIDE_JA[r.roles[p]] || "?";
+    if (mySide) L.push(`あなたは<b class="side-${r.roles[myPid]}">${role(myPid)}</b>でした${r.roles[myPid] === "blank" ? "" : `（お題「${esc(r.words[myPid])}」）`}。`);
+    if (r.accused) {
+      const who = r.accused === myPid ? `あなた（${nm(r.accused)}さん）` : `${nm(r.accused)}さん`;
+      L.push(`投票で<b>${who}</b>が追放されました。`);
+      L.push(`追放された${who}は<b class="side-${r.roles[r.accused]}">${role(r.accused)}</b>でした。`);
+      if (r.guess != null) L.push(`${who}は多数派のお題を「${esc(r.guess)}」と答えて、<b>${r.winner === "min" ? "当たり" : "はずれ"}</b>でした。`);
+    } else L.push("投票が同票のまま決まらず、誰も追放されませんでした。");
+    const mins = r.players.filter((p) => r.roles[p] === "min"), blanks = r.players.filter((p) => r.roles[p] === "blank");
+    L.push(`少数派は${mins.map((p) => nm(p) + "さん").join("、")}${blanks.length ? `、白紙役は${blanks.map((p) => nm(p) + "さん").join("、")}` : ""}でした。`);
+    L.push(`<b>${r.winner === "maj" ? "多数派" : "少数派"}の勝ち</b>${mySide ? (mySide === r.winner ? "なので、あなたの勝ちです。" : "なので、あなたの負けです。") : "です。"}`);
+    return `<ol class="story">${L.map((x) => `<li>${x}</li>`).join("")}</ol>`;
+  }
   const isHost = () => mode === "host";
 
   function render() {
@@ -700,6 +716,7 @@
         <div class="result ${r.winner}"><div class="banner">${banner}</div>
           ${mySide ? `<div class="you">${mySide === r.winner ? "あなたの勝ち！" : "あなたの負け…"}</div>` : ""}
           <p>${esc(r.reason)}</p></div>
+        ${storyHtml(r, mySide)}
         <div class="odai-reveal"><div><span class="tag maj">多数派</span> <b>${esc(r.maj)}</b></div><div><span class="tag min">少数派</span> <b>${esc(r.min)}</b></div></div>
         <table class="reveal"><thead><tr><th>名前</th><th>お題</th><th>役</th></tr></thead><tbody>
           ${r.players.map((p) => `<tr><td>${nm(p)}</td><td>${r.roles[p] === "blank" ? "（白紙）" : esc(r.words[p])}</td><td><span class="tag ${r.roles[p]}">${SIDE_JA[r.roles[p]]}</span></td></tr>`).join("")}
