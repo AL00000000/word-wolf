@@ -207,7 +207,7 @@
     }
     r.accused = top[0];
     if (r.roles[r.accused] === "maj") return finish(s, "min", `追放された${s.players[r.accused].name}さんは多数派だったため、少数派の勝ち`);
-    s.phase = "guess";
+    s.phase = "guess"; r.guessEndsAt = Date.now() + 60000;  // 逆転のチャンスは1分。過ぎても打ち切らない（2026-12-10 本人「時間制限　逆転チャンス1分　じかんすぎても矯正終了ではない」）
   }
   /** 多数派のうち接続中の全員が判定したら決める。当たりが半数以上なら当たり（同数は少数派有利。同票なら少数派の勝ちに合わせた Claude の判断） */
   function tryJudge(s) {
@@ -675,6 +675,15 @@
     el.classList.toggle("warn", sec <= 30);
   }
 
+  /** 逆転のチャンスの残り時間。画面を作り直さず、この欄だけ書き換える（入力中の答えを壊さないため） */
+  function renderGuessTimer() {
+    const el = $("#guessTimer"); if (!el || !view || view.phase !== "guess" || !view.round.guessEndsAt) return;
+    const ms = view.round.guessEndsAt - (Date.now() + clockOffset), sec = Math.ceil(Math.abs(ms) / 1000);
+    const t = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+    el.innerHTML = ms > 0 ? `残り <b>${t}</b>` : `<b>時間切れ</b>（+${t}）　答えはまだ受け付けます`;
+    el.classList.toggle("warn", ms <= 10000);
+  }
+  setInterval(renderGuessTimer, 500);
   let lastPickN = 0, lastTurn = -1;
   function renderStage() {
     const v = view, r = v.round, st = $("#stage");
@@ -765,6 +774,7 @@
       const me = r.accused === myPid;
       const html = head + myWordBox() + tallyHtml() + `
         <h2>逆転のチャンス</h2>
+        ${v.phase === "guess" ? `<div id="guessTimer" class="guess-timer"></div>` : ""}
         <p>${nm(r.accused)}さんが追放されました。${nm(r.accused)}さんは少数派側でした！</p>
         ${v.phase === "guess"
           ? me ? `<p>多数派のお題を当てれば逆転勝ちです。名前が一致すれば自動で当たり、一致しなければ多数派のみんなが判定します。</p><div class="invite"><input id="guessInput" maxlength="30" placeholder="多数派のお題は？"><button id="btnGuess" class="primary">答える</button></div>`
@@ -780,7 +790,7 @@
       st._html = html;
       if (html === prevHtml) return;
       const old = $("#guessInput"), keep = old ? { v: old.value, f: document.activeElement === old } : null;
-      st.innerHTML = html;
+      st.innerHTML = html; renderGuessTimer();
       if (keep && $("#guessInput")) { $("#guessInput").value = keep.v; }
       bindHide();
       if ($("#btnGuess")) { const go = () => act({ type: "guess", text: $("#guessInput").value }); $("#btnGuess").onclick = go; $("#guessInput").onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) go(); }; /* 式のまま返すと Enter 以外で false が返り、Backspace などが効かなくなる */ if (!keep || keep.f) $("#guessInput").focus(); }

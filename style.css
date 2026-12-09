@@ -125,3 +125,4 @@ table.reveal { margin: 10px 0; }
 .myvote .mv.miss .mark, .myvote .mv.miss b:last-child { color: var(--min); }
 .myvote .mv.none { border-color: var(--blank); color: var(--blank); }
 table.reveal .ok { color: var(--maj); font-weight: bold; margin-left: 4px; } table.reveal .ng { color: var(--min); font-weight: bold; margin-left: 4px; }
+.guess-timer { font-size: 22px; margin: 4px 0 10px; } .guess-timer b { font-size: 30px; font-variant-numeric: tabular-nums; } .guess-timer.warn { color: var(--min); }

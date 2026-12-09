@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ワードウルフ</title>
-<link rel="stylesheet" href="style.css?v=9">
+<link rel="stylesheet" href="style.css?v=10">
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 </head>
@@ -73,7 +73,7 @@
       <li>制限時間のあいだ、通話でお題について話します。<b>お題そのものを言うのは禁止</b>です。延長ボタンで1分ずつ延ばせます。</li>
       <li>時間が来たら、少数派だと思う人に投票します（自分には入れられません）。</li>
       <li>最多票の人が多数派なら、少数派の勝ち。</li>
-      <li>最多票の人が少数派なら、少数派は多数派のお題を当てる<b>逆転のチャンス</b>があります。当てれば少数派の勝ち、外せば多数派の勝ち。名前が一致すれば自動で当たり、一致しなければ<b>多数派のみんなで判定</b>します（当たりが半数以上なら当たり）。</li>
+      <li>最多票の人が少数派なら、少数派は多数派のお題を当てる<b>逆転のチャンス</b>があります。答える時間の目安は1分（過ぎても打ち切りません）。当てれば少数派の勝ち、外せば多数派の勝ち。名前が一致すれば自動で当たり、一致しなければ<b>多数派のみんなで判定</b>します（当たりが半数以上なら当たり）。</li>
       <li>同票のときは、同票の人だけを対象に決選投票。それでも同票なら少数派の勝ち。</li>
       <li>白紙役（設定でオンのときだけ）：お題がもらえない人。少数派の味方で、追放されたら少数派と同じく逆転できます。</li>
     </ol>
@@ -84,6 +84,6 @@
 <div id="toast" class="toast hidden"></div>
 
 <script src="odai.js?v=17"></script>
-<script src="app.js?v=18"></script>
+<script src="app.js?v=19"></script>
 </body>
 </html>
