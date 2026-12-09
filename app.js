@@ -546,7 +546,8 @@
         <td>${pl.online ? "" : "💤"}${esc(pl.name)}${p === myPid ? "（自分）" : ""} ${mark}${kick}</td>
         <td>${pl.room.wins}/${pl.room.games}</td>
         <td>${st ? `${pct(st.wins, st.games)}<small> ${st.games}戦</small>` : "—"}</td>
-        <td>${st ? `${pct(st.minW, st.minG)}<small> ${st.minG}戦</small>` : "—"}</td></tr>`;
+        <td>${st ? `${pct(st.minW, st.minG)}<small> ${st.minG}戦</small>` : "—"}</td>
+        <td>${st && st.revT ? `${st.revW}/${st.revT}<small> ${pct(st.revW, st.revT)}</small>` : "—"}</td></tr>`;
     }).join("");
     document.querySelectorAll("[data-kick]").forEach((b) => (b.onclick = () => act({ type: "kick", pid: b.dataset.kick })));
   }
