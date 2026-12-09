@@ -7,7 +7,7 @@
 (() => {
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const LS = { name: "ww_name", pid: "ww_pid", stats: "ww_stats", settings: "ww_settings", guesses: "ww_guesses" };
+  const LS = { name: "ww_name", pid: "ww_pid", stats: "ww_stats", settings: "ww_settings", guesses: "ww_guesses", rounds: "ww_rounds" };
   const PEER_PREFIX = "wordwolf-yt-";
   const DEFAULT_OFF = ["ポケモン", "抽象語", "専門用語"];   // 最初はオフのジャンル
   const GENRES = [...new Set(window.ODAI.map((o) => o.g))];
@@ -29,7 +29,15 @@
     try { return Object.assign(blankStats(), JSON.parse(localStorage.getItem(LS.stats)) || {}); } catch { return blankStats(); }
   }
   function blankStats() { return { games: 0, wins: 0, minG: 0, minW: 0, majG: 0, majW: 0, revT: 0, revW: 0, seen: [] }; }
-  function publicStats(s) { const { seen, ...rest } = s; return rest; }
+  // 勝率は「通算（この端末＝アカウント）」と「部屋を作った日ごと」で数える（2026-12-10 本人の依頼）。日は部屋を作った日で決め、日をまたいでも変えない
+  const dayKey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  function blankDay() { return { games: 0, wins: 0, minG: 0, minW: 0, majG: 0, majW: 0, revT: 0, revW: 0 }; }
+  /** 部屋に送る戦績。日ごとの分は直近7日だけ送る */
+  function publicStats(s) {
+    const { seen, days, ...rest } = s, keys = Object.keys(days || {}).sort().slice(-7), d = {};
+    keys.forEach((k) => (d[k] = days[k]));
+    return { ...rest, days: d };
+  }
   /** 結果が出たラウンドを、自分の戦績に1回だけ数える */
   function recordResult(v) {
     const r = v.round;
@@ -39,9 +47,15 @@
     if (s.seen.includes(key)) return;
     const side = r.roles[myPid] === "maj" ? "maj" : "min";
     const win = r.winner === side;
-    s.games++; if (win) s.wins++;
-    if (side === "maj") { s.majG++; if (win) s.majW++; } else { s.minG++; if (win) s.minW++; }
-    if (r.accused === myPid && r.guess != null) { s.revT++; if (win) s.revW++; }
+    s.days = s.days || {};
+    const day = dayKey(v.createdAt || r.startedAt);
+    s.days[day] = Object.assign(blankDay(), s.days[day]);
+    [s, s.days[day]].forEach((t) => {
+      t.games++; if (win) t.wins++;
+      if (side === "maj") { t.majG++; if (win) t.majW++; } else { t.minG++; if (win) t.minW++; }
+      if (r.accused === myPid && r.guess != null) { t.revT++; if (win) t.revW++; }
+    });
+    const dk = Object.keys(s.days).sort(); dk.slice(0, -400).forEach((k) => delete s.days[k]);
     s.seen = [...s.seen, key].slice(-200);
     localStorage.setItem(LS.stats, JSON.stringify(s));
     sendStats();
@@ -57,11 +71,30 @@
       ok: r.winner === "min", by: r.judgedBy || "", who: v.players[r.accused]?.name || "", me: r.accused === myPid });
     localStorage.setItem(LS.guesses, JSON.stringify(log.slice(-2000)));
   }
+  /** 出たお題を、結果が出るたびにこの端末に1回だけ残す（2026-12-10 本人「今日出た問題わかる？」。それまでは残していなかった） */
+  function recordRound(v) {
+    const r = v.round;
+    if (!r || v.phase !== "result") return;
+    const key = roomCode + "-" + r.no + "-" + r.startedAt;
+    let log; try { log = JSON.parse(localStorage.getItem(LS.rounds)) || []; } catch { log = []; }
+    if (log.some((x) => x.key === key)) return;
+    const side = r.roles && r.roles[myPid];
+    log.push({ key, at: r.startedAt, day: dayKey(v.createdAt || r.startedAt), id: r.odaiId, g: r.genre, lv: r.level, maj: r.maj, min: r.min,
+      winner: r.winner, side: side || "", win: side ? r.winner === (side === "maj" ? "maj" : "min") : null });
+    localStorage.setItem(LS.rounds, JSON.stringify(log.slice(-3000)));
+  }
+  function loadRounds() { try { return JSON.parse(localStorage.getItem(LS.rounds)) || []; } catch { return []; } }
   function loadGuesses() { try { return JSON.parse(localStorage.getItem(LS.guesses)) || []; } catch { return []; } }
   function showLog() {
     const log = loadGuesses().slice().reverse();
     const d = (t) => { const x = new Date(t); return `${x.getMonth() + 1}/${x.getDate()} ${x.getHours()}:${String(x.getMinutes()).padStart(2, "0")}`; };
     const BY = { auto: "自動", host: "部屋を作った人" };
+    const rounds = loadRounds().slice().reverse(), SJ = { maj: "多数派", min: "少数派", blank: "白紙役" };
+    $("#roundBody").innerHTML = rounds.length
+      ? `<table class="reveal"><thead><tr><th>日時</th><th>ジャンル</th><th>多数派</th><th>少数派</th><th>勝ち</th><th>自分</th></tr></thead><tbody>
+          ${rounds.map((x) => `<tr><td>${d(x.at)}</td><td>${esc(x.g)}</td><td>${esc(x.maj)}</td><td>${esc(x.min)}</td><td>${x.winner === "min" ? "少数派" : "多数派"}</td><td>${x.side ? `${SJ[x.side] || ""}・<span class="${x.win ? "ok" : "ng"}">${x.win ? "勝ち" : "負け"}</span>` : "観戦"}</td></tr>`).join("")}
+        </tbody></table>`
+      : `<p>まだ記録はありません。2026-12-10 から、結果が出たお題をここに残します。</p>`;
     $("#logBody").innerHTML = log.length
       ? `<table class="reveal"><thead><tr><th>日時</th><th>ジャンル</th><th>答えた人</th><th>答え</th><th>正解（多数派）</th><th>判定</th></tr></thead><tbody>
           ${log.map((x) => `<tr><td>${d(x.at)}</td><td>${esc(x.g)}</td><td>${esc(x.who)}</td><td>${esc(x.guess)}</td><td>${esc(x.maj)}</td><td class="${x.ok ? "ok" : "ng"}">${x.ok ? "当たり" : "はずれ"}<small> ${BY[x.by] || ""}</small></td></tr>`).join("")}
@@ -107,7 +140,7 @@
   function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
   function newState(hostName) {
     return {
-      seq: 0, phase: "wait", roundNo: 0, used: [], settings: POKEMON_URL ? pokemonSettings() : loadSettings(),
+      seq: 0, createdAt: Date.now(), phase: "wait", roundNo: 0, used: [], settings: POKEMON_URL ? pokemonSettings() : loadSettings(),
       players: { [myPid]: { name: hostName, online: true, order: 0, room: { games: 0, wins: 0 }, stats: publicStats(loadStats()) } },
       round: null,
     };
@@ -554,6 +587,10 @@
     if (!view) return;
     renderPlayers(); renderSettings(); renderStage();
   }
+  function dayCell(st) {
+    const d = st && st.days && st.days[dayKey(view.createdAt || Date.now())];
+    return d && d.games ? `${pct(d.wins, d.games)}<small> ${d.wins}/${d.games}</small>` : "—";
+  }
   function renderPlayers() {
     const pids = Object.keys(view.players).sort((a, b) => view.players[a].order - view.players[b].order);
     $("#playerCount").textContent = `${pids.filter((p) => view.players[p].online).length}人`;
@@ -566,7 +603,7 @@
       const kick = isHost() && !pl.online && p !== myPid ? ` <button class="mini" data-kick="${p}" title="一覧から外す">×</button>` : "";
       return `<tr class="${pl.online ? "" : "offline"} ${p === myPid ? "me" : ""}">
         <td>${pl.online ? "" : "💤"}${esc(pl.name)}${p === myPid ? "（自分）" : ""} ${mark}${kick}</td>
-        <td>${pl.room.wins}/${pl.room.games}</td>
+        <td>${dayCell(st)}</td>
         <td>${st ? `${pct(st.wins, st.games)}<small> ${st.games}戦</small>` : "—"}</td>
         <td>${st ? `${pct(st.minW, st.minG)}<small> ${st.minG}戦</small>` : "—"}</td>
         <td>${st && st.revT ? `${st.revW}/${st.revT}<small> ${pct(st.revW, st.revT)}</small>` : "—"}</td></tr>`;
@@ -715,7 +752,7 @@
       return;
     }
     if (v.phase === "result") {
-      recordResult(v); recordGuess(v);
+      recordResult(v); recordGuess(v); recordRound(v);
       const mySide = r.roles[myPid] ? (r.roles[myPid] === "maj" ? "maj" : "min") : null;
       const banner = r.winner === "maj" ? "多数派の勝ち" : "少数派の勝ち";
       st.innerHTML = head + `
