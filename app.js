@@ -662,6 +662,7 @@
   let lastPickN = 0, lastTurn = -1;
   function renderStage() {
     const v = view, r = v.round, st = $("#stage");
+    const prevHtml = st._html; st._html = "";
     const inRound = r && r.players && r.players.includes(myPid);
     if (v.phase === "wait") {
       const online = Object.values(v.players).filter((p) => p.online).length;
@@ -746,7 +747,7 @@
     };
     if (v.phase === "guess" || v.phase === "judge") {
       const me = r.accused === myPid;
-      st.innerHTML = head + myWordBox() + tallyHtml() + `
+      const html = head + myWordBox() + tallyHtml() + `
         <h2>逆転のチャンス</h2>
         <p>${nm(r.accused)}さんが追放されました。${nm(r.accused)}さんは少数派側でした！</p>
         ${v.phase === "guess"
@@ -759,8 +760,14 @@
                ? `<button id="btnOk" class="${r.myJudge === true ? "primary chosen" : "ghost"}">当たり</button> <button id="btnNg" class="${r.myJudge === false ? "primary chosen" : "ghost"}">はずれ</button>`
                : `<p class="hint">多数派の人が判定しています…</p>`}
              <p class="hint">判定済み ${r.jCount || 0}/${(r.judges || []).filter((p) => v.players[p]?.online).length}人（多数派：${(r.judges || []).map((p) => nm(p) + "さん").join("、")}）</p>`}`;
+      // 状態が届くたびに作り直すと、入力中の答え（日本語の変換中の文字）が壊れて消せなくなるので、見た目が同じなら触らない（2026-12-10 本人「逆転時のにゅうりょくした文字を消せないみたい」）
+      st._html = html;
+      if (html === prevHtml) return;
+      const old = $("#guessInput"), keep = old ? { v: old.value, f: document.activeElement === old } : null;
+      st.innerHTML = html;
+      if (keep && $("#guessInput")) { $("#guessInput").value = keep.v; }
       bindHide();
-      if ($("#btnGuess")) { const go = () => act({ type: "guess", text: $("#guessInput").value }); $("#btnGuess").onclick = go; $("#guessInput").onkeydown = (e) => e.key === "Enter" && !e.isComposing && go(); $("#guessInput").focus(); }
+      if ($("#btnGuess")) { const go = () => act({ type: "guess", text: $("#guessInput").value }); $("#btnGuess").onclick = go; $("#guessInput").onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) go(); }; /* 式のまま返すと Enter 以外で false が返り、Backspace などが効かなくなる */ if (!keep || keep.f) $("#guessInput").focus(); }
       if ($("#btnOk")) { $("#btnOk").onclick = () => act({ type: "judge", correct: true }); $("#btnNg").onclick = () => act({ type: "judge", correct: false }); }
       return;
     }
