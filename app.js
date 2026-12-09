@@ -88,7 +88,7 @@
   function showLog() {
     const log = loadGuesses().slice().reverse();
     const d = (t) => { const x = new Date(t); return `${x.getMonth() + 1}/${x.getDate()} ${x.getHours()}:${String(x.getMinutes()).padStart(2, "0")}`; };
-    const BY = { auto: "自動", host: "部屋を作った人" };
+    const BY = { auto: "自動", host: "部屋を作った人", team: "多数派の判定" };
     const rounds = loadRounds().slice().reverse(), SJ = { maj: "多数派", min: "少数派", blank: "白紙役" };
     $("#roundBody").innerHTML = rounds.length
       ? `<table class="reveal"><thead><tr><th>日時</th><th>ジャンル</th><th>多数派</th><th>少数派</th><th>勝ち</th><th>自分</th></tr></thead><tbody>
@@ -209,6 +209,17 @@
     if (r.roles[r.accused] === "maj") return finish(s, "min", `追放された${s.players[r.accused].name}さんは多数派だったため、少数派の勝ち`);
     s.phase = "guess";
   }
+  /** 多数派のうち接続中の全員が判定したら決める。当たりが半数以上なら当たり（同数は少数派有利。同票なら少数派の勝ちに合わせた Claude の判断） */
+  function tryJudge(s) {
+    const r = s.round;
+    if (s.phase !== "judge") return;
+    const js = r.judges.filter((p) => s.players[p] && s.players[p].online);
+    if (!js.every((p) => p in r.jvotes)) return;
+    const vals = js.map((p) => r.jvotes[p]), y = vals.filter(Boolean).length, n = vals.length - y;
+    r.jtally = { y, n };
+    if (vals.length && y * 2 >= vals.length) finish(s, "min", `多数派の判定（当たり${y}・はずれ${n}）で「${r.guess}」は当たり。少数派の逆転勝ち`);
+    else finish(s, "maj", `多数派の判定（当たり${y}・はずれ${n}）で「${r.guess}」ははずれ（正解は「${r.maj}」）。多数派の勝ち`);
+  }
   function norm(t) {
     return String(t).normalize("NFKC").toLowerCase()
       .replace(/[ァ-ヶ]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0x60))
@@ -306,16 +317,13 @@
         const ok = [r.maj, ...(r.majAlt || [])].some((w) => norm(w) === norm(g));
         r.judgedBy = "auto";
         if (ok) finish(s, "min", `${s.players[pid].name}さんが多数派のお題「${r.maj}」を当てたため、少数派の逆転勝ち`);
-        // ポケモンのお題は名前が決まっているので、人は判定せず文字の一致だけで決める（ひらがな・カタカナ・全角半角の違いは同じとみなす）
-        else if (r.genre === "ポケモン") finish(s, "maj", `「${g}」ははずれ（正解は「${r.maj}」）。多数派の勝ち（ポケモンのお題は自動判定）`);
-        else { s.phase = "judge"; r.judgedBy = "host"; }
+        // 文字が一致しなければ、敵陣営（多数派）の全員が当たり／はずれを決める（2026-12-10 本人「答えの判定は敵陣営みんなでするように」。ポケモンも同じ）
+        else { s.phase = "judge"; r.judgedBy = "team"; r.judges = Object.keys(r.roles).filter((p) => r.roles[p] === "maj"); r.jvotes = {}; tryJudge(s); }
         return { ok: true };
       }
       case "judge":
-        if (!isHost || s.phase !== "judge") return { ok: false };
-        if (a.correct) finish(s, "min", `「${r.guess}」を当たりと判定。少数派の逆転勝ち`);
-        else finish(s, "maj", `「${r.guess}」ははずれ（正解は「${r.maj}」）。多数派の勝ち`);
-        return { ok: true };
+        if (s.phase !== "judge" || !(r.judges || []).includes(pid)) return { ok: false };
+        r.jvotes[pid] = !!a.correct; tryJudge(s); return { ok: true };
       case "kick":
         if (!isHost || !s.players[a.pid] || s.players[a.pid].online) return { ok: false };
         if (s.round && s.round.roles[a.pid] && s.phase !== "result") return { ok: false, error: "遊んでいる途中の人は外せません" };
@@ -338,6 +346,7 @@
       r.roles = mine ? { [pid]: mine } : {};
       if (!v.settings.tell) delete r.myRole, r.myRoleHidden = !!mine;
       if (mine === "blank") r.myRole = "blank";  // 白紙役は自分が白紙なのは分かる
+      if (v.phase === "judge") r.jCount = Object.keys(r.jvotes || {}).length, r.myJudge = r.jvotes && pid in r.jvotes ? r.jvotes[pid] : null, r.jvotes = {};
       if (v.phase === "vote") r.votedCount = Object.keys(r.votes).length, r.myVote = r.votes[pid] || null, r.votes = {};
     } else if (r) r.players = Object.keys(r.roles);
     v.used = [];
@@ -456,6 +465,7 @@
     if (c._pid && state && state.players[c._pid] && !conns.some((x) => x._pid === c._pid)) {
       state.players[c._pid].online = false;
       if (state.phase === "vote") tryResolve(state, false);
+      if (state.phase === "judge") tryJudge(state);
       if (state.phase === "talk" && doneMajority(state)) state.phase = "vote";
       commit();
     }
@@ -574,7 +584,7 @@
       const who = r.accused === myPid ? `あなた（${nm(r.accused)}さん）` : `${nm(r.accused)}さん`;
       L.push(`投票で<b>${who}</b>が追放されました。`);
       L.push(`追放された${who}は<b class="side-${r.roles[r.accused]}">${role(r.accused)}</b>でした。`);
-      if (r.guess != null) L.push(`${who}は多数派のお題を「${esc(r.guess)}」と答えて、<b>${r.winner === "min" ? "当たり" : "はずれ"}</b>でした。`);
+      if (r.guess != null) L.push(`${who}は多数派のお題を「${esc(r.guess)}」と答えて、<b>${r.winner === "min" ? "当たり" : "はずれ"}</b>でした${r.jtally ? `（多数派の判定 当たり${r.jtally.y}・はずれ${r.jtally.n}）` : ""}。`);
     } else L.push("投票が同票のまま決まらず、誰も追放されませんでした。");
     const mins = r.players.filter((p) => r.roles[p] === "min"), blanks = r.players.filter((p) => r.roles[p] === "blank");
     L.push(`少数派は${mins.map((p) => nm(p) + "さん").join("、")}${blanks.length ? `、白紙役は${blanks.map((p) => nm(p) + "さん").join("、")}` : ""}でした。`);
@@ -740,12 +750,15 @@
         <h2>逆転のチャンス</h2>
         <p>${nm(r.accused)}さんが追放されました。${nm(r.accused)}さんは少数派側でした！</p>
         ${v.phase === "guess"
-          ? me ? `<p>多数派のお題を当てれば逆転勝ちです。${r.genre === "ポケモン" ? "ポケモンのお題は自動で判定します（ゲームでの名前どおりに。ひらがなでも可）。" : ""}</p><div class="invite"><input id="guessInput" maxlength="30" placeholder="多数派のお題は？"><button id="btnGuess" class="primary">答える</button></div>`
+          ? me ? `<p>多数派のお題を当てれば逆転勝ちです。名前が一致すれば自動で当たり、一致しなければ多数派のみんなが判定します。</p><div class="invite"><input id="guessInput" maxlength="30" placeholder="多数派のお題は？"><button id="btnGuess" class="primary">答える</button></div>`
             : `<p class="hint">${nm(r.accused)}さんが多数派のお題を考えています…</p>`
           : `<p>${nm(r.accused)}さんの答え：<b class="big-text">「${esc(r.guess)}」</b></p>
              <div class="odai-reveal"><div><span class="tag maj">多数派（正解）</span> <b>${esc(r.maj)}</b></div><div><span class="tag min">少数派</span> <b>${esc(r.min)}</b></div></div>
-             <p class="hint">自動では一致しませんでした。言い方の違いなら当たりにしてください。</p>
-             ${isHost() ? `<button id="btnOk" class="primary">当たり（少数派の逆転勝ち）</button> <button id="btnNg" class="ghost">はずれ（多数派の勝ち）</button>` : `<p class="hint">部屋を作った人が判定します…</p>`}`}`;
+             <p class="hint">自動では一致しませんでした。多数派のみんなで判定します（当たりが半数以上なら当たり）。言い方の違いなら当たりにしてください。</p>
+             ${(r.judges || []).includes(myPid)
+               ? `<button id="btnOk" class="${r.myJudge === true ? "primary chosen" : "ghost"}">当たり</button> <button id="btnNg" class="${r.myJudge === false ? "primary chosen" : "ghost"}">はずれ</button>`
+               : `<p class="hint">多数派の人が判定しています…</p>`}
+             <p class="hint">判定済み ${r.jCount || 0}/${(r.judges || []).filter((p) => v.players[p]?.online).length}人（多数派：${(r.judges || []).map((p) => nm(p) + "さん").join("、")}）</p>`}`;
       bindHide();
       if ($("#btnGuess")) { const go = () => act({ type: "guess", text: $("#guessInput").value }); $("#btnGuess").onclick = go; $("#guessInput").onkeydown = (e) => e.key === "Enter" && !e.isComposing && go(); $("#guessInput").focus(); }
       if ($("#btnOk")) { $("#btnOk").onclick = () => act({ type: "judge", correct: true }); $("#btnNg").onclick = () => act({ type: "judge", correct: false }); }
