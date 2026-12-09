@@ -153,6 +153,11 @@
     s.phase = "talk";
     return { ok: true };
   }
+  // 話し合いを終えたい人が、接続中の参加者の過半数に達したか
+  function doneMajority(s) {
+    const vs = voters(s), k = vs.filter((p) => s.round.done && s.round.done[p]).length;
+    return vs.length > 0 && k * 2 > vs.length;
+  }
   function voters(s) { return Object.keys(s.round.roles).filter((p) => s.players[p] && s.players[p].online); }
   function tryResolve(s, force) {
     const r = s.round, vs = voters(s);
@@ -239,13 +244,13 @@
         return { ok: true, note: `${s.players[t].name}さん、何か言って！` };
       }
       case "done": {
-        // 話し合いを終える：押した人を数え（もう一度押すと取り消し）、遊んでいる全員が押したら投票へ
+        // 話し合いを終える：押した人を数え（もう一度押すと取り消し）、遊んでいる人の過半数が押したら投票へ
         if (s.phase !== "talk" || !r.roles[pid]) return { ok: false };
         r.done = r.done || {};
         if (r.done[pid]) delete r.done[pid]; else r.done[pid] = true;
         const vs = voters(s);
-        if (vs.every((p) => r.done[p])) { s.phase = "vote"; return { ok: true, note: "全員が話し合いを終えました。投票へ" }; }
-        return { ok: true, note: r.done[pid] ? `${s.players[pid].name}さんが話し合いを終えたいそうです（${vs.filter((p) => r.done[p]).length}/${vs.length}）` : "" };
+        if (doneMajority(s)) { s.phase = "vote"; return { ok: true, note: "過半数が話し合いを終えたいので投票へ" }; }
+        return { ok: true, note: r.done[pid] ? `${s.players[pid].name}さんが話し合いを終えたいそうです（${vs.filter((p) => r.done[p]).length}/${Math.floor(vs.length / 2) + 1}人で投票へ）` : "" };
       }
       case "toVote":
         if (!isHost || s.phase !== "talk") return { ok: false };
@@ -418,6 +423,7 @@
     if (c._pid && state && state.players[c._pid] && !conns.some((x) => x._pid === c._pid)) {
       state.players[c._pid].online = false;
       if (state.phase === "vote") tryResolve(state, false);
+      if (state.phase === "talk" && doneMajority(state)) state.phase = "vote";
       commit();
     }
   }
@@ -637,7 +643,7 @@
     const doneBtn = () => {
       if (!inRound) return "";
       const vs = r.players.filter((p) => v.players[p]?.online), k = vs.filter((p) => r.done && r.done[p]).length, mine = !!(r.done && r.done[myPid]);
-      return `<button id="btnDone" class="${mine ? "chosen" : "ghost"}">${mine ? "話し合いを終える（取り消す）" : "話し合いを終える"} ${k}/${vs.length}</button>`;
+      return `<button id="btnDone" class="${mine ? "chosen" : "ghost"}">${mine ? "話し合いを終える（取り消す）" : "話し合いを終える"} ${k}/${Math.floor(vs.length / 2) + 1}人</button>`;
     };
     if (v.phase === "talk" && r.mode === "laps") {
       const n = r.speakOrder.length, cur = r.speakOrder[r.turn % n], lap = Math.floor(r.turn / n) + 1;
@@ -647,7 +653,7 @@
         <div class="timer-box"><button id="btnNext" class="big primary">話し終えた → 次の人へ</button>
           ${doneBtn()}
           ${isHost() ? `<button id="btnToVote" class="ghost">今すぐ投票へ</button>` : ""}</div>
-        <p class="hint">お題そのものを言うのは禁止。一人ずつ順番に話し、${r.laps}周するか、全員が「話し合いを終える」を押すと投票に進みます。「次の人へ」は誰でも押せます（接続の切れた人は飛ばします）。</p>`;
+        <p class="hint">お題そのものを言うのは禁止。一人ずつ順番に話し、${r.laps}周するか、過半数が「話し合いを終える」を押すと投票に進みます。「次の人へ」は誰でも押せます（接続の切れた人は飛ばします）。</p>`;
       bindHide();
       $("#btnNext").onclick = () => act({ type: "next" });
       if ($("#btnToVote")) $("#btnToVote").onclick = () => confirm("投票に進みますか？") && act({ type: "toVote" });
@@ -663,7 +669,7 @@
           ${doneBtn()}
           ${isHost() ? `<button id="btnToVote" class="ghost">今すぐ投票へ</button>` : ""}</div>
         ${r.pick ? `<div class="pick-box ${r.pick.pid === myPid ? "me" : ""} ${r.pick.n !== lastPickN ? "flash" : ""}">🎤 <b>${nm(r.pick.pid)}</b>さん、何か言って！${r.pick.pid === myPid ? "（あなたです）" : ""}</div>` : ""}
-        <p class="hint">お題そのものを言うのは禁止。時間になるか、全員が「話し合いを終える」を押すと投票に進みます。「話す人を指名」は誰でも押せます（まだ当たっていない人から選びます）。</p>`;
+        <p class="hint">お題そのものを言うのは禁止。時間になるか、過半数が「話し合いを終える」を押すと投票に進みます。「話す人を指名」は誰でも押せます（まだ当たっていない人から選びます）。</p>`;
       bindHide();
       $("#btnPick").onclick = () => act({ type: "pick" });
       if (r.pick) lastPickN = r.pick.n;
