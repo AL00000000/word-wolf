@@ -332,10 +332,17 @@
       case "judge":
         if (s.phase !== "judge" || !(r.judges || []).includes(pid)) return { ok: false };
         r.jvotes[pid] = !!a.correct; tryJudge(s); return { ok: true };
-      case "kick":
-        if (!isHost || !s.players[a.pid] || s.players[a.pid].online) return { ok: false };
-        if (s.round && s.round.roles[a.pid] && s.phase !== "result") return { ok: false, error: "遊んでいる途中の人は外せません" };
-        delete s.players[a.pid]; return { ok: true };
+      case "kick": {
+        // 部屋を作った人は、接続中の人も含めて誰でも追い出せる（2026-12-31 本人「親がだれかを追い出せるように」）。
+        // 追い出した人はこの部屋に入り直せない。遊んでいる途中の人を追い出したら、そのラウンドは中止して待合室へ（勝ち負けは数えない。Claude の判断）
+        if (!isHost || a.pid === myPid || !s.players[a.pid]) return { ok: false };
+        const name = s.players[a.pid].name;
+        let note = `${name}さんを部屋から追い出しました`;
+        if (s.round && s.round.roles[a.pid] && s.phase !== "result") { s.phase = "wait"; s.round = null; note += "（このラウンドは中止）"; }
+        delete s.players[a.pid];
+        s.banned = [...(s.banned || []), a.pid];
+        return { ok: true, note, kicked: a.pid };
+      }
     }
     return { ok: false };
   }
@@ -365,6 +372,7 @@
     if (!state) return;
     if (mode === "client") { hostConn && hostConn.open && hostConn.send({ type: "action", action: a }); return; }
     const r = applyAction(state, a, myPid);
+    if (r.ok && r.kicked) kickConns(r.kicked);
     if (r.ok) { if (r.note) ["pick", "done", "next"].includes(a.type) ? toastAll(r.note) : toast(r.note); commit(); } else if (r.error) toast(r.error);
   }
   function commit() { state.seq++; broadcast(); saveHost(); view = viewFor(state, myPid); render(); }
@@ -374,9 +382,9 @@
   const SS_HOST = "ww_host", SS_JOIN = "ww_join", SS_RETRY = "ww_retry";
   function saveHost() { if (mode === "host") try { sessionStorage.setItem(SS_HOST, JSON.stringify({ code: roomCode, state })); } catch {} }
   function loadHost(code) { try { const h = JSON.parse(sessionStorage.getItem(SS_HOST)); return h && h.code === code && h.state ? h : null; } catch { return null; } }
-  let rejoinTimer = null;
+  let rejoinTimer = null, kicked = false;
   function rejoinSoon(ms) {
-    if (rejoinTimer) return;
+    if (rejoinTimer || kicked) return;
     toast("部屋につなぎ直しています…");
     rejoinTimer = setTimeout(() => location.reload(), ms);
   }
@@ -489,6 +497,13 @@
       });
     }
   }
+  function kickConns(pid) {
+    conns.filter((c) => c._pid === pid).forEach((c) => {
+      try { c.open && c.send({ type: "kicked" }); } catch {}
+      conns = conns.filter((x) => x !== c);
+      if (!c._relay) setTimeout(() => { try { c.close(); } catch {} }, 500);
+    });
+  }
   function dropConn(c) {
     conns = conns.filter((x) => x !== c);
     if (c._pid && state && state.players[c._pid] && !conns.some((x) => x._pid === c._pid)) {
@@ -507,6 +522,7 @@
     if (!m || typeof m !== "object") return;
     if (m.type === "hello") {
       c._pid = String(m.pid).slice(0, 20);
+      if ((state.banned || []).includes(c._pid)) { c.send({ type: "kicked" }); conns = conns.filter((x) => x !== c); return; }
       const name = String(m.name || "名無し").slice(0, 12);
       const p = state.players[c._pid];
       if (p) { p.online = true; p.name = name; }
@@ -541,6 +557,12 @@
         if (first) { enterRoom(); setInterval(() => view && view.phase === "talk" && renderTimer(), 500); }
         else render();
       } else if (m.type === "error" || m.type === "toast") toast(m.error || m.text);
+      else if (m.type === "kicked") {
+        kicked = true; clearTimeout(rejoinTimer); sessionStorage.removeItem(SS_JOIN);
+        $("#roomInfo").classList.add("lost");
+        if (state) { toast("部屋を作った人に追い出されました"); $("#stage").innerHTML = `<p class="hint">部屋を作った人に追い出されました。</p>`; }
+        else lobbyMsg("この部屋には入れません（部屋を作った人に追い出されました）");
+      }
       else if (m.type === "bye") { $("#roomInfo").classList.add("lost"); rejoinSoon(2500); }
     };
     const useRelay = () => {
@@ -558,7 +580,7 @@
         relay.on("message", (topic, buf) => { let m; try { m = JSON.parse(buf.toString()); } catch { return; } onData(m, "mqtt"); });
       }
       setTimeout(() => {
-        if (state) return;
+        if (state || kicked) return;
         if (!reached.mqtt && !reached.pjs) lobbyMsg("中継サーバーにもつながりませんでした。回線（会社・学校のWi‑Fiなど）が通信を止めている可能性があります。別の回線で開き直してください。");
         else if (sessionStorage.getItem(SS_JOIN) === code && Number(sessionStorage.getItem(SS_RETRY) || 0) < 10) {
           // 入っていた部屋につなぎ直している途中（部屋を作った人が読み込み直している）なら、しばらく繰り返す
@@ -662,12 +684,16 @@
       let mark = "";
       if (view.phase === "result" && r && r.roles[p]) mark = `<span class="tag ${r.roles[p]}">${SIDE_JA[r.roles[p]]}</span>`;
       else if (r && r.players && !r.players.includes(p) && view.phase !== "wait") mark = `<span class="tag off">観戦</span>`;
-      const kick = isHost() && !pl.online && p !== myPid ? ` <button class="mini" data-kick="${p}" title="一覧から外す">×</button>` : "";
+      const kick = isHost() && p !== myPid ? ` <button class="mini" data-kick="${p}" title="この人を部屋から追い出す">追い出す</button>` : "";
       return `<tr class="${pl.online ? "" : "offline"} ${p === myPid ? "me" : ""}">
         <td>${pl.online ? "" : "💤"}${esc(pl.name)}${p === myPid ? "（自分）" : ""} ${mark}${kick}</td>
         <td>${roomCell(pl.room.minW, pl.room.minG)}</td><td>${roomCell(pl.room.majW, pl.room.majG)}</td></tr>`;  /* 勝率はこの部屋の分だけ出す（2026-12-31 本人「勝率はその部屋だけで表示してほしい」）。通算・日ごとの記録は端末に残し続ける */
     }).join("");
-    document.querySelectorAll("[data-kick]").forEach((b) => (b.onclick = () => act({ type: "kick", pid: b.dataset.kick })));
+    document.querySelectorAll("[data-kick]").forEach((b) => (b.onclick = () => {
+      const pl = view.players[b.dataset.kick]; if (!pl) return;
+      const mid = view.round && view.phase !== "result" && (view.round.players || []).includes(b.dataset.kick);
+      if (confirm(`${pl.name}さんを部屋から追い出しますか？（この部屋には入り直せなくなります${mid ? "。遊んでいる途中ならこのラウンドは中止します" : ""}）`)) act({ type: "kick", pid: b.dataset.kick });
+    }));
   }
 
   function renderSettings() {
