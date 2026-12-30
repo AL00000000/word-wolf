@@ -712,7 +712,7 @@
       if ($("#btnStart")) $("#btnStart").onclick = () => act({ type: "start" });
       return;
     }
-    const head = `<div class="round-head">第${r.no}ラウンド <span class="tag">${esc(r.genre)}</span>${r.nMin > 1 ? `<span class="tag">少数派${r.nMin}人</span>` : ""}${r.nBlank ? `<span class="tag">白紙役あり</span>` : ""}${isHost() && v.phase !== "result" ? `<button class="mini abort" id="btnAbort">このラウンドを中止</button>` : ""}</div>`;
+    const head = `<div class="round-head">第${r.no}ラウンド ${r.nMin > 1 ? `<span class="tag">少数派${r.nMin}人</span>` : ""}${r.nBlank ? `<span class="tag">白紙役あり</span>` : ""}${isHost() && v.phase !== "result" ? `<button class="mini abort" id="btnAbort">このラウンドを中止</button>` : ""}</div>`;
     const myWordBox = () => {
       if (!inRound) return `<p class="hint">このラウンドは観戦です。次のラウンドから参加できます。</p>`;
       const w = r.myRole === "blank" ? "（白紙）" : r.myWord;
