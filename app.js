@@ -365,7 +365,19 @@
     const r = applyAction(state, a, myPid);
     if (r.ok) { if (r.note) ["pick", "done", "next"].includes(a.type) ? toastAll(r.note) : toast(r.note); commit(); } else if (r.error) toast(r.error);
   }
-  function commit() { state.seq++; broadcast(); view = viewFor(state, myPid); render(); }
+  function commit() { state.seq++; broadcast(); saveHost(); view = viewFor(state, myPid); render(); }
+  // 再読み込み（スーパーリロード）しても部屋を続ける（2026-12-31 本人「スーパーリロードしたら、自分が部屋が出るようになってるから、部屋を継続したままアップデートだけ反映するようにして」）
+  //  部屋を作った人：部屋の state をこのタブの sessionStorage に置き、読み込み直したら同じ部屋コードで部屋を作り直して続ける。
+  //  参加者：部屋との接続が切れたら自動で読み込み直して入り直す（新しい版もそのとき読み込まれる）。
+  const SS_HOST = "ww_host", SS_JOIN = "ww_join", SS_RETRY = "ww_retry";
+  function saveHost() { if (mode === "host") try { sessionStorage.setItem(SS_HOST, JSON.stringify({ code: roomCode, state })); } catch {} }
+  function loadHost(code) { try { const h = JSON.parse(sessionStorage.getItem(SS_HOST)); return h && h.code === code && h.state ? h : null; } catch { return null; } }
+  let rejoinTimer = null;
+  function rejoinSoon(ms) {
+    if (rejoinTimer) return;
+    toast("部屋につなぎ直しています…");
+    rejoinTimer = setTimeout(() => location.reload(), ms);
+  }
   function broadcast() {
     if (mode !== "host") return;
     conns.forEach((c) => c.open && c._pid && c.send({ type: "state", state: viewFor(state, c._pid), now: Date.now() }));
@@ -415,15 +427,20 @@
     });
   }
 
-  function startHost() {
+  function startHost(resume) {
     if (!window.Peer && !window.mqtt) return lobbyMsg("通信ライブラリが読み込めませんでした。再読み込みしてください。");
-    roomCode = genCode();
-    lobbyMsg("部屋を作っています…");
+    roomCode = resume ? resume.code : genCode();
+    lobbyMsg(resume ? "部屋を続けています…" : "部屋を作っています…");
     const T = relayTopic(roomCode);
     const ready = () => {
       if (mode === "host") return;
       mode = "host";
-      state = newState(myName());
+      if (resume) {
+        state = resume.state;
+        Object.keys(state.players).forEach((p) => (state.players[p].online = p === myPid));  // ほかの人は入り直してきたら接続中に戻る
+        state.players[myPid].stats = publicStats(loadStats());
+      } else state = newState(myName());
+      saveHost();
       setInterval(tick, 500);
       enterRoom();
     };
@@ -440,7 +457,8 @@
       if (m.type === "bye") { const c = conns.find((x) => x._relay && x._pid === pid); if (c) dropConn(c); return; }
       if (mode === "host") onHostData(relayConn(pid, send), m);
     };
-    if (window.Peer) {
+    let peerTries = 0;
+    const makePeer = () => {
       peer = new Peer(PEER_PREFIX + roomCode);
       peer.on("open", () => {
         ready();
@@ -453,10 +471,13 @@
       });
       peer.on("disconnected", () => { try { peer.reconnect(); } catch {} });
       peer.on("error", (e) => {
+        // 読み込み直した直後は、前のページの接続が仲介サーバーに残っていて同じIDが使えないことがある。少し待って取り直す
+        if (e.type === "unavailable-id" && resume && peerTries++ < 15) { try { peer.destroy(); } catch {} setTimeout(makePeer, 2000); return; }
         if (e.type === "unavailable-id" && mode !== "host") { lobbyMsg("部屋コードが重なりました。もう一度押してください"); return; }
         if (mode !== "host") lobbyMsg("接続エラー: " + e.type); else console.warn("peer error", e.type);
       });
-    }
+    };
+    if (window.Peer) makePeer();
     relay = relayConnect({ topic: T + "/host", payload: JSON.stringify({ type: "bye" }), qos: 0, retain: false });
     if (relay) {
       relay.on("connect", () => { relay.subscribe(T + "/up"); ready(); });
@@ -518,7 +539,7 @@
         if (first) { enterRoom(); setInterval(() => view && view.phase === "talk" && renderTimer(), 500); }
         else render();
       } else if (m.type === "error" || m.type === "toast") toast(m.error || m.text);
-      else if (m.type === "bye") { toast("部屋を作った人との接続が切れました"); $("#roomInfo").classList.add("lost"); }
+      else if (m.type === "bye") { $("#roomInfo").classList.add("lost"); rejoinSoon(2500); }
     };
     const useRelay = () => {
       if (via) return;
@@ -537,6 +558,11 @@
       setTimeout(() => {
         if (state) return;
         if (!reached.mqtt && !reached.pjs) lobbyMsg("中継サーバーにもつながりませんでした。回線（会社・学校のWi‑Fiなど）が通信を止めている可能性があります。別の回線で開き直してください。");
+        else if (sessionStorage.getItem(SS_JOIN) === code && Number(sessionStorage.getItem(SS_RETRY) || 0) < 10) {
+          // 入っていた部屋につなぎ直している途中（部屋を作った人が読み込み直している）なら、しばらく繰り返す
+          sessionStorage.setItem(SS_RETRY, Number(sessionStorage.getItem(SS_RETRY) || 0) + 1);
+          lobbyMsg("部屋を作った人の再読み込みを待っています…"); rejoinSoon(3000);
+        }
         else lobbyMsg("その部屋は見つかりません（部屋を作った人がページを閉じると部屋は消えます）。部屋を作った人に作り直してもらい、新しい招待URLで入ってください。");
       }, RELAY_WAIT_MS);
     };
@@ -554,7 +580,7 @@
         c.send(hello());
       });
       c.on("data", (m) => onData(m, "p2p"));
-      c.on("close", () => { if (via === "p2p") { toast("部屋との接続が切れました。再読み込みすると入り直せます"); $("#roomInfo").classList.add("lost"); } });
+      c.on("close", () => { if (via === "p2p") { $("#roomInfo").classList.add("lost"); rejoinSoon(2500); } });
     });
     peer.on("disconnected", () => { try { peer.reconnect(); } catch {} });
     peer.on("error", (e) => { if (e.type === "peer-unavailable" || e.type === "network" || e.type === "server-error") useRelay(); else if (!state) lobbyMsg("接続エラー: " + e.type); });
@@ -574,6 +600,7 @@
     $("#btnCopyUrl").onclick = copyUrl;
     history.replaceState(null, "", "?r=" + roomCode);
     if (mode === "host") view = viewFor(state, myPid);
+    else { sessionStorage.setItem(SS_JOIN, roomCode); sessionStorage.removeItem(SS_RETRY); }
     render();
   }
   function copyUrl() {
@@ -846,6 +873,9 @@
   const needName = () => { if (!$("#nameInput").value.trim()) { lobbyMsg("名前を入れてください"); $("#nameInput").focus(); return false; } return true; };
   $("#btnCreate").onclick = () => needName() && startHost();
   $("#btnJoin").onclick = () => needName() && startClient(qr);
+  // 読み込み直したときは、自動で部屋を続ける／入り直す
+  if (qr && loadHost(qr)) startHost(loadHost(qr));
+  else if (qr && sessionStorage.getItem(SS_JOIN) === qr && $("#nameInput").value.trim()) startClient(qr);
   $("#nameInput").onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) (qr ? $("#btnJoin") : $("#btnCreate")).click(); };
 
   // 動作確認用（ブラウザのコンソールから状態を見る）
