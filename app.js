@@ -635,10 +635,7 @@
       const kick = isHost() && !pl.online && p !== myPid ? ` <button class="mini" data-kick="${p}" title="一覧から外す">×</button>` : "";
       return `<tr class="${pl.online ? "" : "offline"} ${p === myPid ? "me" : ""}">
         <td>${pl.online ? "" : "💤"}${esc(pl.name)}${p === myPid ? "（自分）" : ""} ${mark}${kick}</td>
-        <td>${dayCell(st)}</td>
-        <td>${st ? `${pct(st.wins, st.games)}<small> ${st.games}戦</small>` : "—"}</td>
-        <td>${st ? `${pct(st.minW, st.minG)}<small> ${st.minG}戦</small>` : "—"}</td>
-        <td>${st && st.revT ? `${st.revW}/${st.revT}<small> ${pct(st.revW, st.revT)}</small>` : "—"}</td></tr>`;
+        <td>${pl.room.games ? `${pct(pl.room.wins, pl.room.games)}<small> ${pl.room.wins}/${pl.room.games}</small>` : "—"}</td></tr>`;  /* 勝率はこの部屋の分だけ出す（2026-12-31 本人「勝率はその部屋だけで表示してほしい」）。通算・日ごとの記録は端末に残し続ける */
     }).join("");
     document.querySelectorAll("[data-kick]").forEach((b) => (b.onclick = () => act({ type: "kick", pid: b.dataset.kick })));
   }
@@ -649,18 +646,20 @@
     const counts = {}; window.ODAI.forEach((o) => (counts[o.g] = (counts[o.g] || 0) + 1));
     const dis = can ? "" : "disabled";
     const n = pool(view).length;
+    // ラウンド中はジャンル（乗り物・食べ物など）と難しさを出さない（2026-12-31 本人「乗り物とか　食べ物とかも表示しないように」）
+    const inPlay = !["wait", "result"].includes(view.phase);
     $("#settingsBox").innerHTML = `
       <label class="row">話し合いの形式 <select id="setMode" ${dis}><option value="time" ${s.talkMode !== "laps" ? "selected" : ""}>時間制限式</option><option value="laps" ${s.talkMode === "laps" ? "selected" : ""}>順番に何周か話す式</option></select></label>
       ${s.talkMode === "laps"
         ? `<label class="row">何周するか <select id="setLaps" ${dis}>${[1, 2, 3, 4, 5].map((m) => `<option value="${m}" ${m === s.laps ? "selected" : ""}>${m}周</option>`).join("")}</select></label>`
         : `<label class="row">話し合いの時間 <select id="setMin" ${dis}>${[1, 2, 3, 4, 5, 6, 7, 8, 10, 15].map((m) => `<option value="${m}" ${m === s.minutes ? "selected" : ""}>${m}分</option>`).join("")}</select></label>`}
       <label class="row">少数派の人数 <select id="setMinority" ${dis}><option value="1" ${s.minority === 1 ? "selected" : ""}>1人</option><option value="2" ${s.minority === 2 ? "selected" : ""}>2人（5人以上のとき）</option></select></label>
-      <label class="row">難しさ <select id="setLevel" ${dis}>${[["both", "両方"], ["易", "易しい"], ["難", "難しい"]].map(([v, t]) => `<option value="${v}" ${s.level === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      ${inPlay ? `<p class="hint">ジャンルと難しさは、ラウンド中は表示しません。</p>` : `<label class="row">難しさ <select id="setLevel" ${dis}>${[["both", "両方"], ["易", "易しい"], ["難", "難しい"]].map(([v, t]) => `<option value="${v}" ${s.level === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>`}
       <label class="row"><input type="checkbox" id="setBlank" ${s.blank ? "checked" : ""} ${dis}> 白紙役を1人入れる（少数派1人なら5人以上、2人なら7人以上のとき）</label>
       <label class="row"><input type="checkbox" id="setTell" ${s.tell ? "checked" : ""} ${dis}> 自分が多数派か少数派かを本人に知らせる</label>
-      <div class="genres"><div class="label">ジャンル <small>（出せるお題 ${n}組）</small></div>
+      ${inPlay ? "" : `<div class="genres"><div class="label">ジャンル <small>（出せるお題 ${n}組）</small></div>
         ${GENRES.map((g) => `<label class="chip ${s.genres[g] ? "on" : ""}"><input type="checkbox" data-genre="${esc(g)}" ${s.genres[g] ? "checked" : ""} ${dis}>${esc(g)} <small>${counts[g]}</small></label>`).join("")}
-      </div>`;
+      </div>`}`;
     if (!can) return;
     const send = (patch) => act({ type: "settings", settings: patch });
     $("#setMode").onchange = (e) => send({ talkMode: e.target.value });

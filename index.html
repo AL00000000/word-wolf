@@ -42,8 +42,8 @@
     <aside class="side">
       <div class="card">
         <h3>参加者 <small id="playerCount"></small></h3>
-        <table class="players"><thead><tr><th>名前</th><th title="部屋を作った日の勝率（同じ日に作った部屋はまとめて数える）">この日</th><th title="この端末（アカウント）に残っている通算の勝率">通算勝率</th><th title="少数派だったときの勝率">少数派で</th><th title="吊られたあと多数派のお題を当てた回数／答えた回数（この端末に残っている通算）">逆転</th></tr></thead><tbody id="playerList"></tbody></table>
-        <p class="hint">通算の戦績は、それぞれの端末（ブラウザ）に保存されます。</p>
+        <table class="players"><thead><tr><th>名前</th><th title="この部屋での勝率（勝ち／遊んだ回数）">この部屋の勝率</th></tr></thead><tbody id="playerList"></tbody></table>
+        <p class="hint">勝率はこの部屋で遊んだ分だけです。</p>
       </div>
       <div class="card" id="settingsCard">
         <h3>設定 <small id="settingsNote"></small></h3>
@@ -84,6 +84,6 @@
 <div id="toast" class="toast hidden"></div>
 
 <script src="odai.js?v=17"></script>
-<script src="app.js?v=24"></script>
+<script src="app.js?v=25"></script>
 </body>
 </html>
