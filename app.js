@@ -346,8 +346,8 @@
       r.roles = mine ? { [pid]: mine } : {};
       if (!v.settings.tell) delete r.myRole, r.myRoleHidden = !!mine;
       if (mine === "blank") r.myRole = "blank";  // 白紙役は自分が白紙なのは分かる
-      if (v.phase === "judge") r.jCount = Object.keys(r.jvotes || {}).length, r.myJudge = r.jvotes && pid in r.jvotes ? r.jvotes[pid] : null, r.jvotes = {};
-      if (v.phase === "vote") r.votedCount = Object.keys(r.votes).length, r.myVote = r.votes[pid] || null, r.votes = {};
+      if (v.phase === "judge") r.jBy = Object.keys(r.jvotes || {}), r.jCount = r.jBy.length, r.myJudge = r.jvotes && pid in r.jvotes ? r.jvotes[pid] : null, r.jvotes = {};
+      if (v.phase === "vote") r.votedBy = Object.keys(r.votes), r.votedCount = r.votedBy.length, r.myVote = r.votes[pid] || null, r.votes = {};
     } else if (r) r.players = Object.keys(r.roles);
     v.used = [];
     return v;
@@ -667,6 +667,11 @@
     document.querySelectorAll("[data-genre]").forEach((c) => (c.onchange = () => send({ genres: { [c.dataset.genre]: c.checked } })));
   }
 
+  // まだ投票（判定）していない人の名前。自分が含まれていれば目立たせる（2026-12-31 本人「未投票の人　見えるように」）
+  function waitingHtml(ps, label) {
+    if (!ps.length) return "";
+    return `<div class="waiting"><b>${label}：</b>${ps.map((p) => `<span class="${p === myPid ? "me" : ""}">${nm(p)}${p === myPid ? "（あなた）" : ""}</span>`).join("")}</div>`;
+  }
   function renderTimer() {
     const el = $("#timer"); if (!el || !view.round) return;
     const left = Math.max(0, view.round.endsAt - (Date.now() + clockOffset));
@@ -760,6 +765,7 @@
         ${r.runoff ? `<p>同票だった人だけが対象です。それでも同票なら少数派の勝ち。</p>` : `<p>少数派だと思う人を選んでください。全員が入れたら開票します（入れ直しは開票まで可）。</p>`}
         ${inRound ? `<div class="vote-list">${cands.map((p) => `<button class="vote ${r.myVote === p ? "chosen" : ""}" data-vote="${p}">${nm(p)}</button>`).join("")}</div>` : ""}
         <p class="hint">投票済み ${r.votedCount}/${total}人</p>
+        ${waitingHtml(r.players.filter((p) => v.players[p]?.online && !(r.votedBy || []).includes(p)), "未投票")}
         ${isHost() ? `<button id="btnForce" class="ghost">未投票の人を待たずに開票</button>` : ""}`;
       bindHide();
       document.querySelectorAll("[data-vote]").forEach((b) => (b.onclick = () => act({ type: "vote", target: b.dataset.vote })));
@@ -785,7 +791,8 @@
              ${(r.judges || []).includes(myPid)
                ? `<button id="btnOk" class="${r.myJudge === true ? "primary chosen" : "ghost"}">当たり</button> <button id="btnNg" class="${r.myJudge === false ? "primary chosen" : "ghost"}">はずれ</button>`
                : `<p class="hint">多数派の人が判定しています…</p>`}
-             <p class="hint">判定済み ${r.jCount || 0}/${(r.judges || []).filter((p) => v.players[p]?.online).length}人（多数派：${(r.judges || []).map((p) => nm(p) + "さん").join("、")}）</p>`}`;
+             <p class="hint">判定済み ${r.jCount || 0}/${(r.judges || []).filter((p) => v.players[p]?.online).length}人（多数派：${(r.judges || []).map((p) => nm(p) + "さん").join("、")}）</p>
+             ${waitingHtml((r.judges || []).filter((p) => v.players[p]?.online && !(r.jBy || []).includes(p)), "未判定")}`}`;
       // 状態が届くたびに作り直すと、入力中の答え（日本語の変換中の文字）が壊れて消せなくなるので、見た目が同じなら触らない（2026-12-10 本人「逆転時のにゅうりょくした文字を消せないみたい」）
       st._html = html;
       if (html === prevHtml) return;

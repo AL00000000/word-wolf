@@ -126,3 +126,4 @@ table.reveal { margin: 10px 0; }
 .myvote .mv.none { border-color: var(--blank); color: var(--blank); }
 table.reveal .ok { color: var(--maj); font-weight: bold; margin-left: 4px; } table.reveal .ng { color: var(--min); font-weight: bold; margin-left: 4px; }
 .guess-timer { font-size: 22px; margin: 4px 0 10px; } .guess-timer b { font-size: 30px; font-variant-numeric: tabular-nums; } .guess-timer.warn { color: var(--min); }
+.waiting { margin: 6px 0 10px; font-size: 15px; } .waiting span { display: inline-block; margin: 2px 6px 2px 0; padding: 2px 10px; border-radius: 999px; background: color-mix(in srgb, var(--blank) 18%, transparent); } .waiting span.me { background: var(--accent); color: #fff; font-weight: bold; }
