@@ -141,7 +141,7 @@
   function newState(hostName) {
     return {
       seq: 0, createdAt: Date.now(), phase: "wait", roundNo: 0, used: [], settings: POKEMON_URL ? pokemonSettings() : loadSettings(),
-      players: { [myPid]: { name: hostName, online: true, order: 0, room: { games: 0, wins: 0 }, stats: publicStats(loadStats()) } },
+      players: { [myPid]: { name: hostName, online: true, order: 0, room: { games: 0, wins: 0, minG: 0, minW: 0, majG: 0, majW: 0 }, stats: publicStats(loadStats()) } },
       round: null,
     };
   }
@@ -232,8 +232,10 @@
     r.winner = winner; r.reason = reason; s.phase = "result";
     for (const [p, role] of Object.entries(r.roles)) {
       const pl = s.players[p]; if (!pl) continue;
-      pl.room.games++;
-      if ((role === "maj" ? "maj" : "min") === winner) pl.room.wins++;
+      // 少数派と多数派で分けて数える（2026-12-31 本人「少数派と多数派の勝率を別々にして数えて」）。白紙役は少数派側に数える（Claude の判断）
+      const side = role === "maj" ? "maj" : "min", win = side === winner;
+      pl.room.games++; if (win) pl.room.wins++;
+      pl.room[side + "G"] = (pl.room[side + "G"] || 0) + 1; if (win) pl.room[side + "W"] = (pl.room[side + "W"] || 0) + 1;
     }
   }
 
@@ -508,7 +510,7 @@
       const name = String(m.name || "名無し").slice(0, 12);
       const p = state.players[c._pid];
       if (p) { p.online = true; p.name = name; }
-      else state.players[c._pid] = { name, online: true, order: Date.now(), room: { games: 0, wins: 0 }, stats: null };
+      else state.players[c._pid] = { name, online: true, order: Date.now(), room: { games: 0, wins: 0, minG: 0, minW: 0, majG: 0, majW: 0 }, stats: null };
       if (m.stats) state.players[c._pid].stats = m.stats;
       commit();
     } else if (m.type === "stats") {
@@ -650,6 +652,7 @@
     const d = st && st.days && st.days[dayKey(view.createdAt || Date.now())];
     return d && d.games ? `${pct(d.wins, d.games)}<small> ${d.wins}/${d.games}</small>` : "—";
   }
+  const roomCell = (w, g) => (g ? `${pct(w || 0, g)}<small> ${w || 0}/${g}</small>` : "—");
   function renderPlayers() {
     const pids = Object.keys(view.players).sort((a, b) => view.players[a].order - view.players[b].order);
     $("#playerCount").textContent = `${pids.filter((p) => view.players[p].online).length}人`;
@@ -662,7 +665,7 @@
       const kick = isHost() && !pl.online && p !== myPid ? ` <button class="mini" data-kick="${p}" title="一覧から外す">×</button>` : "";
       return `<tr class="${pl.online ? "" : "offline"} ${p === myPid ? "me" : ""}">
         <td>${pl.online ? "" : "💤"}${esc(pl.name)}${p === myPid ? "（自分）" : ""} ${mark}${kick}</td>
-        <td>${pl.room.games ? `${pct(pl.room.wins, pl.room.games)}<small> ${pl.room.wins}/${pl.room.games}</small>` : "—"}</td></tr>`;  /* 勝率はこの部屋の分だけ出す（2026-12-31 本人「勝率はその部屋だけで表示してほしい」）。通算・日ごとの記録は端末に残し続ける */
+        <td>${roomCell(pl.room.minW, pl.room.minG)}</td><td>${roomCell(pl.room.majW, pl.room.majG)}</td></tr>`;  /* 勝率はこの部屋の分だけ出す（2026-12-31 本人「勝率はその部屋だけで表示してほしい」）。通算・日ごとの記録は端末に残し続ける */
     }).join("");
     document.querySelectorAll("[data-kick]").forEach((b) => (b.onclick = () => act({ type: "kick", pid: b.dataset.kick })));
   }

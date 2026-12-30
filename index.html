@@ -42,8 +42,8 @@
     <aside class="side">
       <div class="card">
         <h3>参加者 <small id="playerCount"></small></h3>
-        <table class="players"><thead><tr><th>名前</th><th title="この部屋での勝率（勝ち／遊んだ回数）">この部屋の勝率</th></tr></thead><tbody id="playerList"></tbody></table>
-        <p class="hint">勝率はこの部屋で遊んだ分だけです。</p>
+        <table class="players"><thead><tr><th>名前</th><th title="この部屋で少数派（白紙役を含む）だったときの勝率（勝ち／回数）">少数派の勝率</th><th title="この部屋で多数派だったときの勝率（勝ち／回数）">多数派の勝率</th></tr></thead><tbody id="playerList"></tbody></table>
+        <p class="hint">勝率はこの部屋で遊んだ分だけです（白紙役は少数派に数えます）。</p>
       </div>
       <div class="card" id="settingsCard">
         <h3>設定 <small id="settingsNote"></small></h3>
@@ -84,6 +84,6 @@
 <div id="toast" class="toast hidden"></div>
 
 <script src="odai.js?v=18"></script>
-<script src="app.js?v=26"></script>
+<script src="app.js?v=27"></script>
 </body>
 </html>
