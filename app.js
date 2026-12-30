@@ -246,6 +246,10 @@
         if (!isHost) return { ok: false, error: "始めるのは部屋を作った人です" };
         if (!["wait", "result"].includes(s.phase)) return { ok: false };
         return startRound(s);
+      case "skipJudge":
+        // 判定（当たり／はずれ）を待たずに、部屋を作った人が次のラウンドへ進める。このラウンドの勝ち負けは数えない（2026-12-31 本人「あたり外れ入れずに親が次に行けるように」）
+        if (!isHost || s.phase !== "judge") return { ok: false };
+        return startRound(s);
       case "toWait":
         if (!isHost) return { ok: false };
         s.phase = "wait"; s.round = null; return { ok: true };
@@ -794,7 +798,8 @@
                ? `<button id="btnOk" class="${r.myJudge === true ? "primary chosen" : "ghost"}">当たり</button> <button id="btnNg" class="${r.myJudge === false ? "primary chosen" : "ghost"}">はずれ</button>`
                : `<p class="hint">多数派の人が判定しています…</p>`}
              <p class="hint">判定済み ${r.jCount || 0}/${judgeNeed((r.judges || []).filter((p) => v.players[p]?.online).length)}人（多数派：${(r.judges || []).map((p) => nm(p) + "さん").join("、")}）</p>
-             ${waitingHtml((r.judges || []).filter((p) => v.players[p]?.online && !(r.jBy || []).includes(p)), "未判定")}`}`;
+             ${waitingHtml((r.judges || []).filter((p) => v.players[p]?.online && !(r.jBy || []).includes(p)), "未判定")}
+             ${isHost() ? `<button id="btnSkipJudge" class="ghost">判定せずに次のラウンドへ（このラウンドは勝ち負けを数えません）</button>` : ""}`}`;
       // 状態が届くたびに作り直すと、入力中の答え（日本語の変換中の文字）が壊れて消せなくなるので、見た目が同じなら触らない（2026-12-10 本人「逆転時のにゅうりょくした文字を消せないみたい」）
       st._html = html;
       if (html === prevHtml) return;
@@ -803,6 +808,7 @@
       if (keep && $("#guessInput")) { $("#guessInput").value = keep.v; }
       bindHide();
       if ($("#btnGuess")) { const go = () => act({ type: "guess", text: $("#guessInput").value }); $("#btnGuess").onclick = go; $("#guessInput").onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) go(); }; /* 式のまま返すと Enter 以外で false が返り、Backspace などが効かなくなる */ if (!keep || keep.f) $("#guessInput").focus(); }
+      if ($("#btnSkipJudge")) $("#btnSkipJudge").onclick = () => act({ type: "skipJudge" });
       if ($("#btnOk")) { $("#btnOk").onclick = () => act({ type: "judge", correct: true }); $("#btnNg").onclick = () => act({ type: "judge", correct: false }); }
       return;
     }
