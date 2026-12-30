@@ -210,12 +210,14 @@
     s.phase = "guess"; r.guessEndsAt = Date.now() + 60000;  // 逆転のチャンスは1分。過ぎても打ち切らない（2026-12-10 本人「時間制限　逆転チャンス1分　じかんすぎても矯正終了ではない」）
   }
   /** 多数派のうち接続中の全員が判定したら決める。当たりが半数以上なら当たり（同数は少数派有利。同票なら少数派の勝ちに合わせた Claude の判断） */
+  const judgeNeed = (n) => Math.min(2, n);
   function tryJudge(s) {
     const r = s.round;
     if (s.phase !== "judge") return;
-    const js = r.judges.filter((p) => s.players[p] && s.players[p].online);
-    if (!js.every((p) => p in r.jvotes)) return;
-    const vals = js.map((p) => r.jvotes[p]), y = vals.filter(Boolean).length, n = vals.length - y;
+    // 2人が判定したら決める（2026-12-31 本人「判定を2人以上ができたら進むように」）。接続中の多数派が2人未満なら、その全員で決める
+    const js = r.judges.filter((p) => s.players[p] && s.players[p].online), done = js.filter((p) => p in r.jvotes);
+    if (done.length < judgeNeed(js.length)) return;
+    const vals = done.map((p) => r.jvotes[p]), y = vals.filter(Boolean).length, n = vals.length - y;
     r.jtally = { y, n };
     if (vals.length && y * 2 >= vals.length) finish(s, "min", `多数派の判定（当たり${y}・はずれ${n}）で「${r.guess}」は当たり。少数派の逆転勝ち`);
     else finish(s, "maj", `多数派の判定（当たり${y}・はずれ${n}）で「${r.guess}」ははずれ（正解は「${r.maj}」）。多数派の勝ち`);
@@ -787,11 +789,11 @@
             : `<p class="hint">${nm(r.accused)}さんが多数派のお題を考えています…</p>`
           : `<p>${nm(r.accused)}さんの答え：<b class="big-text">「${esc(r.guess)}」</b></p>
              <div class="odai-reveal"><div><span class="tag maj">多数派（正解）</span> <b>${esc(r.maj)}</b></div><div><span class="tag min">少数派</span> <b>${esc(r.min)}</b></div></div>
-             <p class="hint">自動では一致しませんでした。多数派のみんなで判定します（当たりが半数以上なら当たり）。言い方の違いなら当たりにしてください。</p>
+             <p class="hint">自動では一致しませんでした。多数派のうち2人が判定したら決まります（当たりが半数以上なら当たり）。言い方の違いなら当たりにしてください。</p>
              ${(r.judges || []).includes(myPid)
                ? `<button id="btnOk" class="${r.myJudge === true ? "primary chosen" : "ghost"}">当たり</button> <button id="btnNg" class="${r.myJudge === false ? "primary chosen" : "ghost"}">はずれ</button>`
                : `<p class="hint">多数派の人が判定しています…</p>`}
-             <p class="hint">判定済み ${r.jCount || 0}/${(r.judges || []).filter((p) => v.players[p]?.online).length}人（多数派：${(r.judges || []).map((p) => nm(p) + "さん").join("、")}）</p>
+             <p class="hint">判定済み ${r.jCount || 0}/${judgeNeed((r.judges || []).filter((p) => v.players[p]?.online).length)}人（多数派：${(r.judges || []).map((p) => nm(p) + "さん").join("、")}）</p>
              ${waitingHtml((r.judges || []).filter((p) => v.players[p]?.online && !(r.jBy || []).includes(p)), "未判定")}`}`;
       // 状態が届くたびに作り直すと、入力中の答え（日本語の変換中の文字）が壊れて消せなくなるので、見た目が同じなら触らない（2026-12-10 本人「逆転時のにゅうりょくした文字を消せないみたい」）
       st._html = html;
