@@ -226,7 +226,7 @@
     }
     r.accused = top[0];
     if (r.roles[r.accused] === "maj") return finish(s, "min", `追放された${s.players[r.accused].name}さんは多数派だったため、少数派の勝ち`);
-    s.phase = "guess"; r.guessEndsAt = Date.now() + 60000;  // 逆転のチャンスは1分。過ぎても打ち切らない（2026-12-10 本人「時間制限　逆転チャンス1分　じかんすぎても矯正終了ではない」）
+    s.phase = "guess"; r.guessEndsAt = Date.now() + 60000; r.gEnd = {};  // 逆転のチャンスは1分。過ぎても打ち切らない（2026-12-10 本人「時間制限　逆転チャンス1分　じかんすぎても矯正終了ではない」）
   }
   /** 多数派のうち接続中の全員が判定したら決める。当たりが半数以上なら当たり（同数は少数派有利。同票なら少数派の勝ちに合わせた Claude の判断） */
   const judgeNeed = (n) => Math.min(2, n);
@@ -348,6 +348,18 @@
         else { s.phase = "judge"; r.judgedBy = "team"; r.judges = Object.keys(r.roles).filter((p) => r.roles[p] === "maj"); r.jvotes = {}; tryJudge(s); }
         return { ok: true };
       }
+      case "guessEnd": {
+        // 時間切れのあと、多数派のうち2人が「終わりにする」を押したら、答えなしで多数派の勝ち（2026-12-31 本人「逆転チャンスで時間来たら、2人が終わり宣言したら終わるようにして」）。
+        // 押せるのは多数派だけ・接続中の多数派が1人ならその1人で決まる・もう一度押すと取り消し（Claude の判断。判定の「2人」に合わせた）
+        if (s.phase !== "guess" || r.roles[pid] !== "maj") return { ok: false };
+        if (Date.now() + 1500 < r.guessEndsAt) return { ok: false, error: "時間切れになってから押せます" };
+        r.gEnd = r.gEnd || {};
+        if (r.gEnd[pid]) delete r.gEnd[pid]; else r.gEnd[pid] = true;
+        const ms = Object.keys(r.roles).filter((p) => r.roles[p] === "maj" && s.players[p] && s.players[p].online);
+        const k = ms.filter((p) => r.gEnd[p]).length;
+        if (k >= judgeNeed(ms.length)) { r.judgedBy = "timeout"; finish(s, "maj", `時間切れのあと多数派の${k}人が終わりにしたため、${s.players[r.accused]?.name || "?"}さんは答えられず多数派の勝ち（正解は「${r.maj}」）`); }
+        return { ok: true };
+      }
       case "judge":
         if (s.phase !== "judge" || !(r.judges || []).includes(pid)) return { ok: false };
         r.jvotes[pid] = !!a.correct; tryJudge(s); return { ok: true };
@@ -381,6 +393,10 @@
       if (!v.settings.tell) delete r.myRole, r.myRoleHidden = !!mine;
       if (mine === "blank") r.myRole = "blank";  // 白紙役は自分が白紙なのは分かる
       if (v.phase === "judge") r.jBy = Object.keys(r.jvotes || {}), r.jCount = r.jBy.length, r.myJudge = r.jvotes && pid in r.jvotes ? r.jvotes[pid] : null, r.jvotes = {};
+      if (v.phase === "guess") {
+        const ms = Object.keys(s.round.roles).filter((p) => s.round.roles[p] === "maj" && s.players[p] && s.players[p].online);
+        r.canEnd = mine === "maj"; r.myEnd = !!(r.gEnd || {})[pid]; r.endCount = ms.filter((p) => (r.gEnd || {})[p]).length; r.endNeed = judgeNeed(ms.length); delete r.gEnd;
+      }
       if (v.phase === "vote") r.votedBy = Object.keys(r.votes), r.votedCount = r.votedBy.length, r.myVote = r.votes[pid] || null, r.votes = {};
     } else if (r) r.players = Object.keys(r.roles);
     v.used = [];
@@ -676,6 +692,7 @@
       const who = r.accused === myPid ? `あなた（${nm(r.accused)}さん）` : `${nm(r.accused)}さん`;
       L.push(`投票で<b>${who}</b>が追放されました。`);
       L.push(`追放された${who}は<b class="side-${r.roles[r.accused]}">${role(r.accused)}</b>でした。`);
+      if (r.guess == null && r.judgedBy === "timeout") L.push(`${who}が答える前に、時間切れのあと多数派が終わりにしました。`);
       if (r.guess != null) L.push(`${who}は多数派のお題を「${esc(r.guess)}」と答えて、<b>${r.winner === "min" ? "当たり" : "はずれ"}</b>でした${r.jtally ? `（多数派の判定 当たり${r.jtally.y}・はずれ${r.jtally.n}）` : ""}。`);
     } else L.push("投票が同票のまま決まらず、誰も追放されませんでした。");
     const mins = r.players.filter((p) => r.roles[p] === "min"), blanks = r.players.filter((p) => r.roles[p] === "blank");
@@ -767,6 +784,7 @@
     const t = `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
     el.innerHTML = ms > 0 ? `残り <b>${t}</b>` : `<b>時間切れ</b>（+${t}）　答えはまだ受け付けます`;
     el.classList.toggle("warn", ms <= 10000);
+    const box = $("#guessEndBox"); if (box) box.classList.toggle("hidden", ms > 0);
   }
   setInterval(renderGuessTimer, 500);
   let lastPickN = 0, lastTurn = -1;
@@ -865,6 +883,10 @@
         ${v.phase === "guess"
           ? me ? `<p>多数派のお題を当てれば逆転勝ちです。名前が一致すれば自動で当たり、一致しなければ多数派のみんなが判定します。</p><div class="invite"><input id="guessInput" maxlength="30" placeholder="多数派のお題は？"><button id="btnGuess" class="primary">答える</button></div>`
             : `<p class="hint">${nm(r.accused)}さんが多数派のお題を考えています…</p>`
+          : ""}
+        ${v.phase === "guess" && r.canEnd ? `<div id="guessEndBox" class="hidden"><button id="btnGuessEnd" class="${r.myEnd ? "primary chosen" : "ghost"}">${r.myEnd ? "答えを待たずに終わりにする（取り消す）" : "答えを待たずに終わりにする"} ${r.endCount}/${r.endNeed}人</button>
+             <p class="hint">時間切れです。多数派のうち${r.endNeed}人が押すと、答えなしで多数派の勝ちになります。</p></div>` : ""}
+        ${v.phase === "guess" ? ""
           : `<p>${nm(r.accused)}さんの答え：<b class="big-text">「${esc(r.guess)}」</b></p>
              <div class="odai-reveal"><div><span class="tag maj">多数派（正解）</span> <b>${esc(r.maj)}</b></div><div><span class="tag min">少数派</span> <b>${esc(r.min)}</b></div></div>
              <p class="hint">自動では一致しませんでした。多数派のうち2人が判定したら決まります（当たりが半数以上なら当たり）。言い方の違いなら当たりにしてください。</p>
@@ -882,6 +904,7 @@
       if (keep && $("#guessInput")) { $("#guessInput").value = keep.v; }
       bindHide();
       if ($("#btnGuess")) { const go = () => act({ type: "guess", text: $("#guessInput").value }); $("#btnGuess").onclick = go; $("#guessInput").onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) go(); }; /* 式のまま返すと Enter 以外で false が返り、Backspace などが効かなくなる */ if (!keep || keep.f) $("#guessInput").focus(); }
+      if ($("#btnGuessEnd")) $("#btnGuessEnd").onclick = () => act({ type: "guessEnd" });
       if ($("#btnSkipJudge")) $("#btnSkipJudge").onclick = () => act({ type: "skipJudge" });
       if ($("#btnOk")) { $("#btnOk").onclick = () => act({ type: "judge", correct: true }); $("#btnNg").onclick = () => act({ type: "judge", correct: false }); }
       return;
