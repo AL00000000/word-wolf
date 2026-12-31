@@ -372,7 +372,8 @@
       }
       case "memo": {
         // 共有メモ（2026-12-31 本人「ぜんたいの共有メモをみんなで編集できるように、人と順番ごとにメモできるようにしてほしい」。人×順番の表も共有＝本人が選択）。部屋にいる人は誰でも書ける。同じ欄を同時に書いたら後の方が残る
-        if (!r || !r.memo || !s.players[pid] || s.phase === "wait") return { ok: false };
+        if (!r || !s.players[pid] || s.phase === "wait") return { ok: false };
+        r.memo = r.memo || { all: "", c: {} };  // 共有メモができる前に始まったラウンドでも書けるように
         const text = String(a.text ?? "");
         if (a.key === "all") { r.memo.all = text.slice(0, 3000); return { ok: true }; }
         const m = /^c:([^:]+):(\d+)$/.exec(String(a.key || ""));
@@ -808,7 +809,8 @@
   function memoSend(key, text) { clearTimeout(memoTimers[key]); memoTimers[key] = null; act({ type: "memo", key, text }); }
   function renderMemo() {
     const box = $("#memoCard"), r = view.round;
-    if (!r || !r.memo || view.phase === "wait") { box.classList.add("hidden"); box.dataset.key = ""; return; }
+    if (!r || view.phase === "wait") { box.classList.add("hidden"); box.dataset.key = ""; return; }
+    const memo = r.memo || { all: "", c: {} };
     box.classList.remove("hidden");
     const ps = (r.speakOrder || r.players).filter((p) => r.players.includes(p)), cols = memoCols(r);
     const key = `${r.no}-${r.startedAt}-${ps.join(",")}-${cols}`;
@@ -829,7 +831,7 @@
     box.querySelectorAll("[data-mk]").forEach((el) => {
       const mk = el.dataset.mk;
       if (document.activeElement === el || memoTimers[mk]) return;
-      const m = /^c:([^:]+):(\d+)$/.exec(mk), v = mk === "all" ? r.memo.all : r.memo.c[m[1] + "|" + m[2]] || "";
+      const m = /^c:([^:]+):(\d+)$/.exec(mk), v = mk === "all" ? memo.all : memo.c[m[1] + "|" + m[2]] || "";
       if (el.value !== v) el.value = v;
     });
   }
