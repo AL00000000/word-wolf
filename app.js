@@ -55,6 +55,10 @@
       if (side === "maj") { t.majG++; if (win) t.majW++; } else { t.minG++; if (win) t.minW++; }
       if (r.accused === myPid && r.guess != null) { t.revT++; if (win) t.revW++; }
     });
+    // 人数・少数派（人狼）の人数・白紙役の有無ごとの自分の勝率（2026-12-31 本人「人狼の人数込みで内部で記録しといて」）。出たお題の記録（最新3000件）より長く残すため戦績にも持つ
+    const ck = `${Object.keys(r.roles).length}-${r.nMin || 1}-${r.nBlank || 0}`;
+    s.comp = s.comp || {}; const c = (s.comp[ck] = Object.assign({ minG: 0, minW: 0, majG: 0, majW: 0 }, s.comp[ck]));
+    c[side + "G"]++; if (win) c[side + "W"]++;
     const dk = Object.keys(s.days).sort(); dk.slice(0, -400).forEach((k) => delete s.days[k]);
     s.seen = [...s.seen, key].slice(-200);
     localStorage.setItem(LS.stats, JSON.stringify(s));
@@ -82,6 +86,12 @@
     log.push({ key, at: r.startedAt, day: dayKey(v.createdAt || r.startedAt), id: r.odaiId, g: r.genre, lv: r.level, maj: r.maj, min: r.min,
       winner: r.winner, side: side || "", win: side ? r.winner === (side === "maj" ? "maj" : "min") : null,
       // 話す順番と勝ち負け（2026-12-31 本人「順番と勝率内部でカウントして」）。話す順に、全員の役・勝ったか・自分か。画面には出さず、記録の画面でだけ集計する
+      // 人数と少数派（人狼）の人数（2026-12-31 本人「勝率について、人狼の人数込みで内部で記録しといて」）
+      n: Object.keys(r.roles).length, nMin: r.nMin || 1, nBlank: r.nBlank || 0,
+      // その他の要素（2026-12-31 本人「その他要素ごとに記録されているといい」）
+      f: { mode: r.mode || "time", minutes: r.cfg ? r.cfg.minutes : null, laps: r.cfg ? r.cfg.laps : null, tell: r.cfg ? r.cfg.tell : null, lvSet: r.cfg ? r.cfg.level : null,
+        ext: r.extendedBy || 0, runoff: !!r.runoff, accused: r.accused ? r.roles[r.accused] : "none", guess: r.guess != null ? (r.winner === "min" ? "ok" : "ng") : r.judgedBy === "timeout" ? "timeout" : "none",
+        judged: r.judgedBy || "", orderChanged: r.orderChanged || 0, talkMin: r.talkEnd ? Math.round((r.talkEnd - r.startedAt) / 6000) / 10 : null, players: Object.keys(r.roles).length },
       mode: r.mode || "time", sp: (r.speakOrder || []).filter((p) => r.roles[p]).map((p) => ({ s: r.roles[p], w: r.winner === (r.roles[p] === "maj" ? "maj" : "min"), me: p === myPid })) });
     localStorage.setItem(LS.rounds, JSON.stringify(log.slice(-3000)));
   }
@@ -101,6 +111,52 @@
     return `<table class="reveal"><thead><tr><th>話す順番</th><th>少数派<br><small>周回式</small></th><th>多数派<br><small>周回式</small></th><th>少数派<br><small>時間制限式</small></th><th>多数派<br><small>時間制限式</small></th><th>少数派<br><small>合計</small></th><th>多数派<br><small>合計</small></th></tr></thead><tbody>
       ${ks.map((k) => `<tr><td>${k}番目</td>${["laps", "time", "all"].map((m) => `<td>${cell(t[k][m + "min"])}</td><td>${cell(t[k][m + "maj"])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
   }
+  /** 人数・少数派（人狼）の人数ごとの勝率。ラウンド単位で少数派側が勝った割合と、自分の勝率 */
+  function compTable(rounds) {
+    const t = {};
+    rounds.filter((x) => x.n).forEach((x) => {
+      const k = `${x.n}-${x.nMin}-${x.nBlank}`, c = (t[k] = t[k] || { n: x.n, nMin: x.nMin, nBlank: x.nBlank, g: 0, minWin: 0, me: { minG: 0, minW: 0, majG: 0, majW: 0 } });
+      c.g++; if (x.winner === "min") c.minWin++;
+      if (x.side) { const sd = x.side === "maj" ? "maj" : "min"; c.me[sd + "G"]++; if (x.win) c.me[sd + "W"]++; }
+    });
+    const rows = Object.values(t).sort((a, b) => a.n - b.n || a.nMin - b.nMin || a.nBlank - b.nBlank);
+    if (!rows.length) return `<p>まだ記録はありません。2026-12-31 から、結果が出たラウンドの人数を残します。</p>`;
+    const cell = (w, g) => (g ? `${pct(w, g)}<small> ${w}/${g}</small>` : "—");
+    return `<table class="reveal"><thead><tr><th>人数</th><th>少数派の人数</th><th>少数派側の勝ち<br><small>全ラウンド</small></th><th>自分<br><small>少数派のとき</small></th><th>自分<br><small>多数派のとき</small></th></tr></thead><tbody>
+      ${rows.map((c) => `<tr><td>${c.n}人</td><td>${c.nMin}人${c.nBlank ? "＋白紙役" : ""}</td><td>${cell(c.minWin, c.g)}</td><td>${cell(c.me.minW, c.me.minG)}</td><td>${cell(c.me.majW, c.me.majG)}</td></tr>`).join("")}</tbody></table>`;
+  }
+  /** 要素ごとの勝率。要素の値ごとに、少数派側が勝った割合と自分の勝率 */
+  function factorTable(rounds) {
+    const F = [
+      ["ジャンル", (x) => x.g],
+      ["お題の難しさ", (x) => ({ 易: "易しい", 難: "難しい" })[x.lv] || x.lv],
+      ["話し合いの形式", (x) => (x.f.mode === "laps" ? "周回式" : "時間制限式")],
+      ["制限時間（時間制限式）", (x) => (x.f.mode !== "laps" && x.f.minutes ? `${x.f.minutes}分` : null)],
+      ["周回数（周回式）", (x) => (x.f.mode === "laps" && x.f.laps ? `${x.f.laps}周` : null)],
+      ["延長した回数", (x) => (x.f.mode !== "laps" ? `${x.f.ext}回` : null)],
+      ["話し合いの長さ", (x) => (x.f.talkMin == null ? null : x.f.talkMin < 2 ? "2分未満" : x.f.talkMin < 4 ? "2〜4分" : x.f.talkMin < 6 ? "4〜6分" : "6分以上")],
+      ["役を本人に知らせる", (x) => (x.f.tell == null ? null : x.f.tell ? "オン" : "オフ")],
+      ["決選投票", (x) => (x.f.runoff ? "あり" : "なし")],
+      ["追放された人", (x) => ({ maj: "多数派", min: "少数派", blank: "白紙役", none: "誰も追放されず" })[x.f.accused]],
+      ["逆転の答え", (x) => ({ ok: "当たり", ng: "はずれ", timeout: "答えず終了", none: "答える場面なし" })[x.f.guess]],
+      ["話す順番の変更", (x) => (x.f.mode === "laps" ? (x.f.orderChanged ? "あり" : "なし") : null)],
+    ];
+    const rs = rounds.filter((x) => x.f);
+    if (!rs.length) return `<p>まだ記録はありません。2026-12-31 から、結果が出たラウンドの要素を残します。</p>`;
+    const cell = (w, g) => (g ? `${pct(w, g)}<small> ${w}/${g}</small>` : "—");
+    const body = F.map(([name, fn]) => {
+      const t = {};
+      rs.forEach((x) => {
+        const v = fn(x); if (v == null || v === "") return;
+        const c = (t[v] = t[v] || { g: 0, minWin: 0, minG: 0, minW: 0, majG: 0, majW: 0 });
+        c.g++; if (x.winner === "min") c.minWin++;
+        if (x.side) { const sd = x.side === "maj" ? "maj" : "min"; c[sd + "G"]++; if (x.win) c[sd + "W"]++; }
+      });
+      const vs = Object.keys(t).sort((a, b) => t[b].g - t[a].g);
+      return vs.map((v, i) => `<tr>${i ? "" : `<td rowspan="${vs.length}">${name}</td>`}<td>${esc(v)}</td><td>${cell(t[v].minWin, t[v].g)}</td><td>${cell(t[v].minW, t[v].minG)}</td><td>${cell(t[v].majW, t[v].majG)}</td></tr>`).join("");
+    }).join("");
+    return `<table class="reveal"><thead><tr><th>要素</th><th>値</th><th>少数派側の勝ち</th><th>自分<br><small>少数派のとき</small></th><th>自分<br><small>多数派のとき</small></th></tr></thead><tbody>${body}</tbody></table>`;
+  }
   function loadRounds() { try { return JSON.parse(localStorage.getItem(LS.rounds)) || []; } catch { return []; } }
   function loadGuesses() { try { return JSON.parse(localStorage.getItem(LS.guesses)) || []; } catch { return []; } }
   function showLog() {
@@ -114,6 +170,8 @@
         </tbody></table>`
       : `<p>まだ記録はありません。2026-12-10 から、結果が出たお題をここに残します。</p>`;
     $("#orderBody").innerHTML = orderTable(loadRounds());
+    $("#compBody").innerHTML = compTable(loadRounds());
+    $("#factorBody").innerHTML = factorTable(loadRounds());
     $("#logBody").innerHTML = log.length
       ? `<table class="reveal"><thead><tr><th>日時</th><th>ジャンル</th><th>答えた人</th><th>答え</th><th>正解（多数派）</th><th>判定</th></tr></thead><tbody>
           ${log.map((x) => `<tr><td>${d(x.at)}</td><td>${esc(x.g)}</td><td>${esc(x.who)}</td><td>${esc(x.guess)}</td><td>${esc(x.maj)}</td><td class="${x.ok ? "ok" : "ng"}">${x.ok ? "当たり" : "はずれ"}<small> ${BY[x.by] || ""}</small></td></tr>`).join("")}
@@ -196,6 +254,8 @@
     s.round = {
       no: s.roundNo, startedAt: Date.now(), odaiId: o.id, genre: o.g, level: o.lv,
       maj, min, majAlt, roles, words, nMin, nBlank,
+      // そのラウンドの設定（要素ごとの勝率を記録するため。2026-12-31 本人「その他要素ごとに記録されているといい」）
+      cfg: { minutes: s.settings.minutes, laps: s.settings.laps, tell: !!s.settings.tell, level: s.settings.level },
       // 話し合いの形式：時間制限式（time）か、順番に話して何周かしたら投票する周回式（laps）
       mode: s.settings.talkMode === "laps" ? "laps" : "time",
       endsAt: s.settings.talkMode === "laps" ? null : Date.now() + s.settings.minutes * 60000,
@@ -303,7 +363,7 @@
         if (k < judgeNeed(others.length)) return { ok: true };
         // 今話している人はそのまま。新しい順番でその人より前の人は、この周は話し終えたことにする（Claude の判断）
         const n = r.speakOrder.length, cur = r.speakOrder[r.turn % n], lap = Math.floor(r.turn / n);
-        r.speakOrder = r.orderProp.order; r.orderProp = null;
+        r.speakOrder = r.orderProp.order; r.orderProp = null; r.orderChanged = (r.orderChanged || 0) + 1;
         r.turn = lap * n + Math.max(0, r.speakOrder.indexOf(cur));
         return { ok: true, note: `${k}人が許可したので、話す順番を変えました` };
       }
@@ -354,6 +414,7 @@
         const t = String(a.target);
         if (t === pid) return { ok: false, error: "自分には投票できません" };
         if (!r.roles[t] || (r.cand && !r.cand.includes(t))) return { ok: false, error: "その人には投票できません" };
+        if (!r.talkEnd) r.talkEnd = Date.now();
         r.votes[pid] = t; tryResolve(s, false); return { ok: true };
       }
       case "forceTally":
