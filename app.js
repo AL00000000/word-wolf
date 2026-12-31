@@ -90,6 +90,15 @@
     if (x.winner === "min") return guessKeys.has(x.key) ? "reverse" : "nohang";
     return guessKeys.has(x.key) ? "ng" : "";
   }
+  /** 「判定せずに次のラウンドへ」で飛ばした回の逆転の答えを、判定なし（ok: null）で1回だけ残す（2027-01-01） */
+  function recordSkipped(v) {
+    const k = v.skipped;
+    if (!k || k.guess == null) return;
+    let log; try { log = JSON.parse(localStorage.getItem(LS.guesses)) || []; } catch { log = []; }
+    if (log.some((x) => x.key === k.key)) return;
+    log.push({ key: k.key, at: k.at, id: k.id, g: k.g, lv: k.lv, maj: k.maj, min: k.min, guess: k.guess, ok: null, by: "skip", who: k.who, me: k.accused === myPid });
+    localStorage.setItem(LS.guesses, JSON.stringify(log.slice(-2000)));
+  }
   /** 出たお題を、結果が出るたびにこの端末に1回だけ残す（2026-12-10 本人「今日出た問題わかる？」。それまでは残していなかった） */
   function recordRound(v) {
     const r = v.round;
@@ -178,7 +187,7 @@
   function showLog() {
     const log = loadGuesses().slice().reverse();
     const d = (t) => { const x = new Date(t); return `${x.getMonth() + 1}/${x.getDate()} ${x.getHours()}:${String(x.getMinutes()).padStart(2, "0")}`; };
-    const BY = { auto: "自動", host: "部屋を作った人", team: "多数派の判定" };
+    const BY = { auto: "自動", host: "部屋を作った人", team: "多数派の判定", skip: "判定せず次へ" };
     const rounds = loadRounds().slice().reverse(), SJ = { maj: "多数派", min: "少数派", blank: "白紙役" };
     const gk = new Set(loadGuesses().map((g) => g.key)), howTxt = (x) => { const h = HOW[howOf(x, gk)]; return h ? `<small>（${h}）</small>` : ""; };
     $("#roundBody").innerHTML = rounds.length
@@ -191,7 +200,7 @@
     $("#factorBody").innerHTML = factorTable(loadRounds());
     $("#logBody").innerHTML = log.length
       ? `<table class="reveal"><thead><tr><th>日時</th><th>ジャンル</th><th>答えた人</th><th>答え</th><th>正解（多数派）</th><th>判定</th></tr></thead><tbody>
-          ${log.map((x) => `<tr><td>${d(x.at)}</td><td>${esc(x.g)}</td><td>${esc(x.who)}</td><td>${esc(x.guess)}</td><td>${esc(x.maj)}</td><td class="${x.ok ? "ok" : "ng"}">${x.ok ? "当たり" : "はずれ"}<small> ${BY[x.by] || ""}</small></td></tr>`).join("")}
+          ${log.map((x) => `<tr><td>${d(x.at)}</td><td>${esc(x.g)}</td><td>${esc(x.who)}</td><td>${esc(x.guess)}</td><td>${esc(x.maj)}</td><td class="${x.ok == null ? "" : x.ok ? "ok" : "ng"}">${x.ok == null ? "判定なし" : x.ok ? "当たり" : "はずれ"}<small> ${BY[x.by] || ""}</small></td></tr>`).join("")}
         </tbody></table>`
       : `<p>まだ記録はありません。追放された少数派が答えると、ここに残ります。</p>`;
     $("#logModal").classList.remove("hidden");
@@ -199,7 +208,7 @@
   function downloadLogCsv() {
     const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const rows = [["日時", "お題番号", "ジャンル", "難しさ", "多数派", "少数派", "答え", "当たり", "判定", "答えた人"]]
-      .concat(loadGuesses().map((x) => [new Date(x.at).toLocaleString("ja-JP"), x.id, x.g, x.lv, x.maj, x.min, x.guess, x.ok ? 1 : 0, x.by, x.who]));
+      .concat(loadGuesses().map((x) => [new Date(x.at).toLocaleString("ja-JP"), x.id, x.g, x.lv, x.maj, x.min, x.guess, x.ok == null ? "" : x.ok ? 1 : 0, x.by, x.who]));
     const blob = new Blob(["\ufeff" + rows.map((r) => r.map(q).join(",")).join("\r\n")], { type: "text/csv" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = "wordwolf_guesses.csv"; a.click();
   }
@@ -350,6 +359,11 @@
       case "skipJudge":
         // 判定（当たり／はずれ）を待たずに、部屋を作った人が次のラウンドへ進める。このラウンドの勝ち負けは数えない（2026-12-31 本人「あたり外れ入れずに親が次に行けるように」）
         if (!isHost || s.phase !== "judge") return { ok: false };
+        { // 飛ばした回の答えも逆転の記録に残す（判定なし）。それまでは結果画面を通らないので誰の端末にも残っていなかった
+          const r = s.round;
+          s.skipped = { key: roomCode + "-" + r.no + "-" + r.startedAt, at: Date.now(), id: r.odaiId, g: r.genre, lv: r.level, maj: r.maj, min: r.min, guess: r.guess,
+            who: s.players[r.accused]?.name || "", accused: r.accused };
+        }
         return startRound(s);
       case "toWait":
         if (!isHost) return { ok: false };
@@ -818,6 +832,7 @@
 
   function render() {
     if (!view) return;
+    recordSkipped(view);
     renderPlayers(); renderSettings(); renderStage(); renderMemo();
   }
   // ---------- 共有メモ ----------
