@@ -75,6 +75,21 @@
       ok: r.winner === "min", by: r.judgedBy || "", who: v.players[r.accused]?.name || "", me: r.accused === myPid });
     localStorage.setItem(LS.guesses, JSON.stringify(log.slice(-2000)));
   }
+  /** どう決着したか（2027-01-01 本人「少数派は逆転で勝ったのか吊られず勝ったのかも記録して」）
+   *  少数派の勝ち：reverse＝吊られたが逆転、maj＝多数派が吊られた、tie＝決選投票でも同票で誰も吊られず
+   *  多数派の勝ち：ng＝逆転の答えがはずれ、timeout＝答えず時間切れで終わり */
+  function winHow(r) {
+    if (r.winner === "min") return r.guess != null ? "reverse" : r.accused ? "maj" : "tie";
+    return r.judgedBy === "timeout" ? "timeout" : "ng";
+  }
+  const HOW = { reverse: "逆転", maj: "吊られず・多数派を追放", tie: "吊られず・同票", nohang: "吊られず", ng: "逆転はずれ", timeout: "答えず終了" };
+  /** 記録の決着の仕方。2027-01-01 より前の記録は、逆転の記録（ww_guesses）と突き合わせて逆転か吊られずかだけ割り出す */
+  function howOf(x, guessKeys) {
+    if (x.how) return x.how;
+    if (x.f && x.f.accused) return x.winner === "min" ? (x.f.guess === "ok" ? "reverse" : x.f.accused === "maj" ? "maj" : "tie") : x.f.guess === "timeout" ? "timeout" : "ng";
+    if (x.winner === "min") return guessKeys.has(x.key) ? "reverse" : "nohang";
+    return guessKeys.has(x.key) ? "ng" : "";
+  }
   /** 出たお題を、結果が出るたびにこの端末に1回だけ残す（2026-12-10 本人「今日出た問題わかる？」。それまでは残していなかった） */
   function recordRound(v) {
     const r = v.round;
@@ -84,7 +99,7 @@
     if (log.some((x) => x.key === key)) return;
     const side = r.roles && r.roles[myPid];
     log.push({ key, at: r.startedAt, day: dayKey(v.createdAt || r.startedAt), id: r.odaiId, g: r.genre, lv: r.level, maj: r.maj, min: r.min,
-      winner: r.winner, side: side || "", win: side ? r.winner === (side === "maj" ? "maj" : "min") : null,
+      winner: r.winner, how: winHow(r), side: side || "", win: side ? r.winner === (side === "maj" ? "maj" : "min") : null,
       // 話す順番と勝ち負け（2026-12-31 本人「順番と勝率内部でカウントして」）。話す順に、全員の役・勝ったか・自分か。画面には出さず、記録の画面でだけ集計する
       // 人数と少数派（人狼）の人数（2026-12-31 本人「勝率について、人狼の人数込みで内部で記録しといて」）
       n: Object.keys(r.roles).length, nMin: r.nMin || 1, nBlank: r.nBlank || 0,
@@ -138,6 +153,7 @@
       ["役を本人に知らせる", (x) => (x.f.tell == null ? null : x.f.tell ? "オン" : "オフ")],
       ["決選投票", (x) => (x.f.runoff ? "あり" : "なし")],
       ["追放された人", (x) => ({ maj: "多数派", min: "少数派", blank: "白紙役", none: "誰も追放されず" })[x.f.accused]],
+      ["決着の仕方", (x) => HOW[howOf(x, new Set())] || null],
       ["逆転の答え", (x) => ({ ok: "当たり", ng: "はずれ", timeout: "答えず終了", none: "答える場面なし" })[x.f.guess]],
       ["話す順番の変更", (x) => (x.f.mode === "laps" ? (x.f.orderChanged ? "あり" : "なし") : null)],
     ];
@@ -164,9 +180,10 @@
     const d = (t) => { const x = new Date(t); return `${x.getMonth() + 1}/${x.getDate()} ${x.getHours()}:${String(x.getMinutes()).padStart(2, "0")}`; };
     const BY = { auto: "自動", host: "部屋を作った人", team: "多数派の判定" };
     const rounds = loadRounds().slice().reverse(), SJ = { maj: "多数派", min: "少数派", blank: "白紙役" };
+    const gk = new Set(loadGuesses().map((g) => g.key)), howTxt = (x) => { const h = HOW[howOf(x, gk)]; return h ? `<small>（${h}）</small>` : ""; };
     $("#roundBody").innerHTML = rounds.length
       ? `<table class="reveal"><thead><tr><th>日時</th><th>ジャンル</th><th>多数派</th><th>少数派</th><th>勝ち</th><th>自分</th></tr></thead><tbody>
-          ${rounds.map((x) => `<tr><td>${d(x.at)}</td><td>${esc(x.g)}</td><td>${esc(x.maj)}</td><td>${esc(x.min)}</td><td>${x.winner === "min" ? "少数派" : "多数派"}</td><td>${x.side ? `${SJ[x.side] || ""}・<span class="${x.win ? "ok" : "ng"}">${x.win ? "勝ち" : "負け"}</span>` : "観戦"}</td></tr>`).join("")}
+          ${rounds.map((x) => `<tr><td>${d(x.at)}</td><td>${esc(x.g)}</td><td>${esc(x.maj)}</td><td>${esc(x.min)}</td><td>${x.winner === "min" ? "少数派" : "多数派"}${howTxt(x)}</td><td>${x.side ? `${SJ[x.side] || ""}・<span class="${x.win ? "ok" : "ng"}">${x.win ? "勝ち" : "負け"}</span>` : "観戦"}</td></tr>`).join("")}
         </tbody></table>`
       : `<p>まだ記録はありません。2026-12-10 から、結果が出たお題をここに残します。</p>`;
     $("#orderBody").innerHTML = orderTable(loadRounds());
