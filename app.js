@@ -818,7 +818,7 @@
       const colName = (i) => (r.mode === "laps" ? `${i}周目` : `${i}回目`);
       box.innerHTML = `<h3>共有メモ <small>（みんなで書けます。このラウンドだけ）</small></h3>
         <table class="memo-grid"><thead><tr><th>人</th>${Array.from({ length: cols }, (_, i) => `<th>${colName(i + 1)}</th>`).join("")}</tr></thead><tbody>
-          ${ps.map((p) => `<tr><th>${esc(view.players[p]?.name || "?")}</th>${Array.from({ length: cols }, (_, i) => `<td><textarea data-mk="c:${p}:${i + 1}" rows="2" maxlength="300" placeholder="言ったこと"></textarea></td>`).join("")}</tr>`).join("")}
+          ${ps.map((p) => `<tr class="${p === myPid ? "me" : ""}"><th>${esc(view.players[p]?.name || "?")}${p === myPid ? "<small>（自分）</small>" : ""}</th>${Array.from({ length: cols }, (_, i) => `<td><textarea data-mk="c:${p}:${i + 1}" rows="2" maxlength="300" placeholder="言ったこと"></textarea></td>`).join("")}</tr>`).join("")}
         </tbody></table>
         <p class="hint">${r.mode === "laps" ? "話す順に並べています。" : ""}同じ欄を同時に書くと、あとから書いた方が残ります。</p>`;
       box.dataset.key = key;

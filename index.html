@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ワードウルフ</title>
-<link rel="stylesheet" href="style.css?v=13">
+<link rel="stylesheet" href="style.css?v=14">
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
 </head>
@@ -38,11 +38,9 @@
     <button id="btnRules" class="ghost">ルール</button>
   </header>
   <div class="layout">
-    <div class="maincol">
-      <main id="stage" class="card stage"></main>
-      <section id="memoCard" class="card memo hidden"></section>
-    </div>
+    <main id="stage" class="card stage"></main>
     <aside class="side">
+      <section id="memoCard" class="card memo hidden"></section>
       <div class="card">
         <h3>参加者 <small id="playerCount"></small></h3>
         <table class="players"><thead><tr><th>名前</th><th title="この部屋で少数派（白紙役を含む）だったときの勝率（勝ち／回数）">少数派の勝率</th><th title="この部屋で多数派だったときの勝率（勝ち／回数）">多数派の勝率</th></tr></thead><tbody id="playerList"></tbody></table>
@@ -96,6 +94,6 @@
 <div id="toast" class="toast hidden"></div>
 
 <script src="odai.js?v=20"></script>
-<script src="app.js?v=36"></script>
+<script src="app.js?v=37"></script>
 </body>
 </html>

@@ -141,3 +141,8 @@ table.reveal .ok { color: var(--maj); font-weight: bold; margin-left: 4px; } tab
 .memo-grid th, .memo-grid td { padding: 3px; vertical-align: top; font-size: 13px; }
 .memo-grid thead th { font-weight: normal; color: var(--muted); }
 .memo-grid tbody th { text-align: left; width: 5.5em; word-break: break-all; }
+/* 共有メモは右の列のいちばん上（スクロールなしで見える位置。2027-01-01） */
+.memo-grid textarea { font-size: 13px; padding: 4px 6px; }
+.memo-grid tr.me th { color: var(--accent); }
+.memo-grid tr.me textarea { border-color: var(--accent); }
+.memo-grid tbody th small { display: block; font-weight: normal; }
