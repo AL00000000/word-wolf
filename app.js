@@ -284,6 +284,29 @@
         s.settings = n; localStorage.setItem(LS.settings, JSON.stringify(n));
         return { ok: true };
       }
+      case "orderPropose": {
+        // 周回式の話し合い中、部屋を作った人だけが話す順番の変更を出せる。ほかの人が2人許可したら変わる（2026-12-31 本人「親だけ、ゲーム中に順番を変更できるようにして2人以上の許可を得れたらそれができるようにして」）
+        if (!isHost || s.phase !== "talk" || r.mode !== "laps") return { ok: false };
+        const o = Array.isArray(a.order) ? a.order : [];
+        if (o.length !== r.speakOrder.length || !r.speakOrder.every((p) => o.includes(p))) return { ok: false };
+        r.orderProp = { order: o.slice(), ok: {}, by: myPid };
+        return { ok: true, note: "順番の変更を出しました。2人が許可すると変わります" };
+      }
+      case "orderCancel":
+        if (!isHost || !r || !r.orderProp) return { ok: false };
+        r.orderProp = null; return { ok: true };
+      case "orderApprove": {
+        if (s.phase !== "talk" || !r.orderProp || isHost || !r.roles[pid]) return { ok: false };
+        if (r.orderProp.ok[pid]) delete r.orderProp.ok[pid]; else r.orderProp.ok[pid] = true;
+        const others = Object.keys(r.roles).filter((p) => p !== myPid && s.players[p] && s.players[p].online);
+        const k = others.filter((p) => r.orderProp.ok[p]).length;
+        if (k < judgeNeed(others.length)) return { ok: true };
+        // 今話している人はそのまま。新しい順番でその人より前の人は、この周は話し終えたことにする（Claude の判断）
+        const n = r.speakOrder.length, cur = r.speakOrder[r.turn % n], lap = Math.floor(r.turn / n);
+        r.speakOrder = r.orderProp.order; r.orderProp = null;
+        r.turn = lap * n + Math.max(0, r.speakOrder.indexOf(cur));
+        return { ok: true, note: `${k}人が許可したので、話す順番を変えました` };
+      }
       case "next": {
         // 周回式：今の人が話し終えたら次の人へ（誰でも押せる）。接続の切れた人は飛ばす。最後の人が終わったら投票へ
         if (s.phase !== "talk" || r.mode !== "laps") return { ok: false };
@@ -408,7 +431,7 @@
     if (mode === "client") { hostConn && hostConn.open && hostConn.send({ type: "action", action: a }); return; }
     const r = applyAction(state, a, myPid);
     if (r.ok && r.kicked) kickConns(r.kicked);
-    if (r.ok) { if (r.note) ["pick", "done", "next"].includes(a.type) ? toastAll(r.note) : toast(r.note); commit(); } else if (r.error) toast(r.error);
+    if (r.ok) { if (r.note) ["pick", "done", "next", "orderPropose", "orderApprove"].includes(a.type) ? toastAll(r.note) : toast(r.note); commit(); } else if (r.error) toast(r.error);
   }
   function commit() { state.seq++; broadcast(); saveHost(); view = viewFor(state, myPid); render(); }
   // 再読み込み（スーパーリロード）しても部屋を続ける（2026-12-31 本人「スーパーリロードしたら、自分が部屋が出るようになってるから、部屋を継続したままアップデートだけ反映するようにして」）
@@ -787,7 +810,7 @@
     const box = $("#guessEndBox"); if (box) box.classList.toggle("hidden", ms > 0);
   }
   setInterval(renderGuessTimer, 500);
-  let lastPickN = 0, lastTurn = -1;
+  let lastPickN = 0, lastTurn = -1, orderDraft = null;
   function renderStage() {
     const v = view, r = v.round, st = $("#stage");
     const prevHtml = st._html; st._html = "";
@@ -821,17 +844,44 @@
       const vs = r.players.filter((p) => v.players[p]?.online), k = vs.filter((p) => r.done && r.done[p]).length, mine = !!(r.done && r.done[myPid]);
       return `<button id="btnDone" class="${mine ? "chosen" : "ghost"}">${mine ? "話し合いを終える（取り消す）" : "話し合いを終える"} ${k}/${Math.floor(vs.length / 2) + 1}人</button>`;
     };
+    // 話す順番の変更（部屋を作った人が出し、ほかの人が2人許可したら変わる）
+    const orderHtml = () => {
+      const op = r.orderProp, others = r.players.filter((p) => p !== (op ? op.by : myPid) && v.players[p]?.online);
+      const need = Math.min(2, others.length), k = op ? others.filter((p) => op.ok[p]).length : 0;
+      if (isHost() && orderDraft) return `<div class="order-edit"><b>新しい話す順番</b><ol>${orderDraft.map((p, i) => `<li>${nm(p)} <button class="mini" data-up="${i}" ${i ? "" : "disabled"}>↑</button><button class="mini" data-down="${i}" ${i < orderDraft.length - 1 ? "" : "disabled"}>↓</button></li>`).join("")}</ol>
+        <button id="btnOrderSend" class="primary">この順番で許可をもらう</button> <button id="btnOrderClose" class="ghost">やめる</button>
+        <p class="hint">ほかの人が${need}人許可すると変わります。今話している人はそのままで、新しい順番でその人より前の人はこの周は話し終えたことになります。</p></div>`;
+      if (op) return `<div class="order-prop"><b>部屋を作った人が、話す順番の変更を出しています</b><ol>${op.order.map((p) => `<li>${nm(p)}</li>`).join("")}</ol>
+        ${isHost() ? `<button id="btnOrderCancel" class="ghost">取り消す</button>` : r.players.includes(myPid) ? `<button id="btnOrderOk" class="${op.ok[myPid] ? "primary chosen" : "ghost"}">${op.ok[myPid] ? "許可した（取り消す）" : "許可する"}</button>` : ""}
+        <span class="hint">許可 ${k}/${need}人</span></div>`;
+      return isHost() ? `<button id="btnOrderEdit" class="mini">話す順番を変える</button>` : "";
+    };
+    const bindOrder = () => {
+      const re = () => renderStage();
+      if ($("#btnOrderEdit")) $("#btnOrderEdit").onclick = () => { orderDraft = r.speakOrder.slice(); re(); };
+      if ($("#btnOrderClose")) $("#btnOrderClose").onclick = () => { orderDraft = null; re(); };
+      if ($("#btnOrderSend")) $("#btnOrderSend").onclick = () => { const o = orderDraft; orderDraft = null; act({ type: "orderPropose", order: o }); re(); };
+      document.querySelectorAll("[data-up],[data-down]").forEach((b) => (b.onclick = () => {
+        const i = +(b.dataset.up ?? b.dataset.down), j = b.dataset.up != null ? i - 1 : i + 1;
+        [orderDraft[i], orderDraft[j]] = [orderDraft[j], orderDraft[i]]; re();
+      }));
+      if ($("#btnOrderCancel")) $("#btnOrderCancel").onclick = () => act({ type: "orderCancel" });
+      if ($("#btnOrderOk")) $("#btnOrderOk").onclick = () => act({ type: "orderApprove" });
+    };
+    if (v.phase !== "talk" || r.mode !== "laps") orderDraft = null;
     if (v.phase === "talk" && r.mode === "laps") {
       const n = r.speakOrder.length, cur = r.speakOrder[r.turn % n], lap = Math.floor(r.turn / n) + 1;
       st.innerHTML = head + myWordBox() + `
         <div class="pick-box ${cur === myPid ? "me" : ""} ${r.turn !== lastTurn ? "flash" : ""}">🎤 <b>${nm(cur)}</b>さんの番${cur === myPid ? "（あなたです）" : ""}<div class="lap">${lap}周目 / ${r.laps}周　${(r.turn % n) + 1}人目 / ${n}人</div></div>
         <ol class="speak-order">${r.speakOrder.map((p, i) => `<li class="${p === cur ? "now" : i < r.turn % n ? "done" : ""} ${v.players[p]?.online ? "" : "offline"}">${nm(p)}</li>`).join("")}</ol>
+        ${orderHtml()}
         <div class="timer-box"><button id="btnNext" class="big primary">話し終えた → 次の人へ</button>
           ${doneBtn()}
           ${isHost() ? `<button id="btnToVote" class="ghost">今すぐ投票へ</button>` : ""}</div>
         <p class="hint">お題そのものを言うのは禁止。一人ずつ順番に話し、${r.laps}周するか、過半数が「話し合いを終える」を押すと投票に進みます。「次の人へ」は誰でも押せます（接続の切れた人は飛ばします）。</p>`;
       bindHide();
       $("#btnNext").onclick = () => act({ type: "next" });
+      bindOrder();
       if ($("#btnToVote")) $("#btnToVote").onclick = () => confirm("投票に進みますか？") && act({ type: "toVote" });
       if ($("#btnDone")) $("#btnDone").onclick = () => act({ type: "done" });
       lastTurn = r.turn;

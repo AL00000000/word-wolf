@@ -127,3 +127,8 @@ table.reveal { margin: 10px 0; }
 table.reveal .ok { color: var(--maj); font-weight: bold; margin-left: 4px; } table.reveal .ng { color: var(--min); font-weight: bold; margin-left: 4px; }
 .guess-timer { font-size: 22px; margin: 4px 0 10px; } .guess-timer b { font-size: 30px; font-variant-numeric: tabular-nums; } .guess-timer.warn { color: var(--min); }
 .waiting { margin: 6px 0 10px; font-size: 15px; } .waiting span { display: inline-block; margin: 2px 6px 2px 0; padding: 2px 10px; border-radius: 999px; background: color-mix(in srgb, var(--blank) 18%, transparent); } .waiting span.me { background: var(--accent); color: #fff; font-weight: bold; }
+/* 話す順番の変更（2026-12-31） */
+.order-edit, .order-prop { border: 1px solid rgba(255,255,255,.2); border-radius: 10px; padding: 8px 12px; margin: 8px 0; text-align: left; }
+.order-edit ol, .order-prop ol { margin: 6px 0; padding-left: 1.6em; }
+.order-edit li { margin: 3px 0; }
+.order-edit li .mini { margin-left: 4px; }
