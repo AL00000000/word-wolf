@@ -80,8 +80,26 @@
     if (log.some((x) => x.key === key)) return;
     const side = r.roles && r.roles[myPid];
     log.push({ key, at: r.startedAt, day: dayKey(v.createdAt || r.startedAt), id: r.odaiId, g: r.genre, lv: r.level, maj: r.maj, min: r.min,
-      winner: r.winner, side: side || "", win: side ? r.winner === (side === "maj" ? "maj" : "min") : null });
+      winner: r.winner, side: side || "", win: side ? r.winner === (side === "maj" ? "maj" : "min") : null,
+      // 話す順番と勝ち負け（2026-12-31 本人「順番と勝率内部でカウントして」）。話す順に、全員の役・勝ったか・自分か。画面には出さず、記録の画面でだけ集計する
+      mode: r.mode || "time", sp: (r.speakOrder || []).filter((p) => r.roles[p]).map((p) => ({ s: r.roles[p], w: r.winner === (r.roles[p] === "maj" ? "maj" : "min"), me: p === myPid })) });
     localStorage.setItem(LS.rounds, JSON.stringify(log.slice(-3000)));
+  }
+  /** 話す順番（何番目に話したか）ごとの勝率。遊んだ全員の分を数える。2026-12-31 より前の記録には順番が無い */
+  function orderTable(rounds) {
+    const t = {};
+    rounds.forEach((x) => (x.sp || []).forEach((e, i) => {
+      const side = e.s === "maj" ? "maj" : "min";
+      for (const k of ["all", x.mode === "laps" ? "laps" : "time"]) {
+        const c = ((t[i + 1] = t[i + 1] || {})[k + side] = t[i + 1][k + side] || { g: 0, w: 0 });
+        c.g++; if (e.w) c.w++;
+      }
+    }));
+    const ks = Object.keys(t).map(Number).sort((a, b) => a - b);
+    if (!ks.length) return `<p>まだ記録はありません。2026-12-31 から、結果が出たラウンドの話す順番を残します。</p>`;
+    const cell = (c) => (c ? `${pct(c.w, c.g)}<small> ${c.w}/${c.g}</small>` : "—");
+    return `<table class="reveal"><thead><tr><th>話す順番</th><th>少数派<br><small>周回式</small></th><th>多数派<br><small>周回式</small></th><th>少数派<br><small>時間制限式</small></th><th>多数派<br><small>時間制限式</small></th><th>少数派<br><small>合計</small></th><th>多数派<br><small>合計</small></th></tr></thead><tbody>
+      ${ks.map((k) => `<tr><td>${k}番目</td>${["laps", "time", "all"].map((m) => `<td>${cell(t[k][m + "min"])}</td><td>${cell(t[k][m + "maj"])}</td>`).join("")}</tr>`).join("")}</tbody></table>`;
   }
   function loadRounds() { try { return JSON.parse(localStorage.getItem(LS.rounds)) || []; } catch { return []; } }
   function loadGuesses() { try { return JSON.parse(localStorage.getItem(LS.guesses)) || []; } catch { return []; } }
@@ -95,6 +113,7 @@
           ${rounds.map((x) => `<tr><td>${d(x.at)}</td><td>${esc(x.g)}</td><td>${esc(x.maj)}</td><td>${esc(x.min)}</td><td>${x.winner === "min" ? "少数派" : "多数派"}</td><td>${x.side ? `${SJ[x.side] || ""}・<span class="${x.win ? "ok" : "ng"}">${x.win ? "勝ち" : "負け"}</span>` : "観戦"}</td></tr>`).join("")}
         </tbody></table>`
       : `<p>まだ記録はありません。2026-12-10 から、結果が出たお題をここに残します。</p>`;
+    $("#orderBody").innerHTML = orderTable(loadRounds());
     $("#logBody").innerHTML = log.length
       ? `<table class="reveal"><thead><tr><th>日時</th><th>ジャンル</th><th>答えた人</th><th>答え</th><th>正解（多数派）</th><th>判定</th></tr></thead><tbody>
           ${log.map((x) => `<tr><td>${d(x.at)}</td><td>${esc(x.g)}</td><td>${esc(x.who)}</td><td>${esc(x.guess)}</td><td>${esc(x.maj)}</td><td class="${x.ok ? "ok" : "ng"}">${x.ok ? "当たり" : "はずれ"}<small> ${BY[x.by] || ""}</small></td></tr>`).join("")}
