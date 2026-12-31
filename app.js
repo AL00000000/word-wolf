@@ -817,7 +817,6 @@
     if (box.dataset.key !== key) {
       const colName = (i) => (r.mode === "laps" ? `${i}周目` : `${i}回目`);
       box.innerHTML = `<h3>共有メモ <small>（みんなで書けます。このラウンドだけ）</small></h3>
-        <textarea class="memo-all" data-mk="all" rows="3" maxlength="3000" placeholder="全体のメモ（気づいたこと・怪しい点など）"></textarea>
         <table class="memo-grid"><thead><tr><th>人</th>${Array.from({ length: cols }, (_, i) => `<th>${colName(i + 1)}</th>`).join("")}</tr></thead><tbody>
           ${ps.map((p) => `<tr><th>${esc(view.players[p]?.name || "?")}</th>${Array.from({ length: cols }, (_, i) => `<td><textarea data-mk="c:${p}:${i + 1}" rows="2" maxlength="300" placeholder="言ったこと"></textarea></td>`).join("")}</tr>`).join("")}
         </tbody></table>
