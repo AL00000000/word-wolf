@@ -137,6 +137,7 @@ table.reveal .ok { color: var(--maj); font-weight: bold; margin-left: 4px; } tab
 .memo h3 { margin: 0 0 8px; font-size: 16px; }
 .memo h3 small { color: var(--muted); font-weight: normal; }
 .memo textarea { width: 100%; box-sizing: border-box; resize: vertical; font: inherit; font-size: 14px; padding: 6px 8px; border-radius: 8px; border: 1px solid #c2bdb1; background: #fff; color: var(--ink); }
+.memo-ask { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 12px; color: var(--muted); }
 .memo-grid { width: 100%; border-collapse: collapse; margin-top: 8px; table-layout: fixed; }
 .memo-grid th, .memo-grid td { padding: 3px; vertical-align: top; font-size: 13px; }
 .memo-grid thead th { font-weight: normal; color: var(--muted); }

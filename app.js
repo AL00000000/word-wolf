@@ -807,6 +807,25 @@
   // 状態が届くたびに作り直すと書いている途中の文字が消えるので、欄は1ラウンドに1回だけ作り、中身は書いていない欄だけ差し替える
   const memoTimers = {};
   function memoSend(key, text) { clearTimeout(memoTimers[key]); memoTimers[key] = null; act({ type: "memo", key, text }); }
+  let memoLast = null;  // 最後に書いていた欄
+  // 「〇〇さんに質問：」を、最後に書いていた欄（なければ自分の行の空いている欄）のカーソル位置に入れ、クリップボードにも写す
+  function memoAsk(box, text) {
+    try { navigator.clipboard?.writeText(text).catch(() => {}); } catch (e) {}
+    let el = memoLast && box.querySelector(`[data-mk="${memoLast}"]`), s, e2;
+    if (el) { s = el.selectionStart; e2 = el.selectionEnd; }  // 欄から離れてもカーソル位置は残っている
+    else {
+      const mine = [...box.querySelectorAll(`[data-mk^="c:${myPid}:"]`)];
+      el = mine.find((t) => !t.value) || mine[mine.length - 1];
+      if (!el) return;
+      s = e2 = el.value.length;
+    }
+    const pre = el.value.slice(0, s), sep = pre && !/\s$/.test(pre) ? "\n" : "";
+    el.value = (pre + sep + text + el.value.slice(e2)).slice(0, 300);
+    el.focus();
+    const pos = Math.min(300, (pre + sep + text).length);
+    el.setSelectionRange(pos, pos);
+    el.oninput();
+  }
   function renderMemo() {
     const box = $("#memoCard"), r = view.round;
     if (!r || view.phase === "wait") { box.classList.add("hidden"); box.dataset.key = ""; return; }
@@ -816,7 +835,9 @@
     const key = `${r.no}-${r.startedAt}-${ps.join(",")}-${cols}`;
     if (box.dataset.key !== key) {
       const colName = (i) => (r.mode === "laps" ? `${i}周目` : `${i}回目`);
+      const others = ps.filter((p) => p !== myPid);
       box.innerHTML = `<h3>共有メモ <small>（みんなで書けます。このラウンドだけ）</small></h3>
+        ${others.length ? `<div class="memo-ask"><span>押すと入力＋コピー：</span>${others.map((p) => `<button type="button" class="small" data-ask="${esc(p)}">${esc(view.players[p]?.name || "?")}さんに質問</button>`).join("")}</div>` : ""}
         <table class="memo-grid"><thead><tr><th>人</th>${Array.from({ length: cols }, (_, i) => `<th>${colName(i + 1)}</th>`).join("")}</tr></thead><tbody>
           ${ps.map((p) => `<tr class="${p === myPid ? "me" : ""}"><th>${esc(view.players[p]?.name || "?")}${p === myPid ? "<small>（自分）</small>" : ""}</th>${Array.from({ length: cols }, (_, i) => `<td><textarea data-mk="c:${p}:${i + 1}" rows="2" maxlength="300" placeholder="言ったこと"></textarea></td>`).join("")}</tr>`).join("")}
         </tbody></table>
@@ -825,6 +846,12 @@
       box.querySelectorAll("[data-mk]").forEach((el) => {
         el.oninput = () => { clearTimeout(memoTimers[el.dataset.mk]); memoTimers[el.dataset.mk] = setTimeout(() => memoSend(el.dataset.mk, el.value), 500); };
         el.onblur = () => { if (memoTimers[el.dataset.mk]) memoSend(el.dataset.mk, el.value); };
+        el.onfocus = () => { memoLast = el.dataset.mk; };
+      });
+      memoLast = null;
+      box.querySelectorAll("[data-ask]").forEach((b) => {
+        b.onmousedown = (e) => e.preventDefault();  // 書いている欄からカーソルを外さない
+        b.onclick = () => memoAsk(box, `${view.players[b.dataset.ask]?.name || "?"}さんに質問：`);
       });
     }
     box.querySelectorAll("[data-mk]").forEach((el) => {
