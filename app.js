@@ -215,6 +215,8 @@
 
   // ---------- ゲームの進行（ホストだけが実行） ----------
   function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+  /** 共有メモの「順番」の列の数。周回式は周の数、時間制限式は3 */
+  function memoCols(r) { return r.mode === "laps" ? Math.max(1, r.laps || 1) : 3; }
   function newState(hostName) {
     return {
       seq: 0, createdAt: Date.now(), phase: "wait", roundNo: 0, used: [], settings: POKEMON_URL ? pokemonSettings() : loadSettings(),
@@ -260,6 +262,7 @@
       mode: s.settings.talkMode === "laps" ? "laps" : "time",
       endsAt: s.settings.talkMode === "laps" ? null : Date.now() + s.settings.minutes * 60000,
       speakOrder: shuffle([...pids]), turn: 0, laps: s.settings.laps,
+      memo: { all: "", c: {} },  // みんなで書く共有メモ（全体と、人×順番）
       votes: {}, cand: null, runoff: false, tally: null, accused: null, guess: null, winner: null, reason: "",
     };
     s.phase = "talk";
@@ -366,6 +369,15 @@
         r.speakOrder = r.orderProp.order; r.orderProp = null; r.orderChanged = (r.orderChanged || 0) + 1;
         r.turn = lap * n + Math.max(0, r.speakOrder.indexOf(cur));
         return { ok: true, note: `${k}人が許可したので、話す順番を変えました` };
+      }
+      case "memo": {
+        // 共有メモ（2026-12-31 本人「ぜんたいの共有メモをみんなで編集できるように、人と順番ごとにメモできるようにしてほしい」。人×順番の表も共有＝本人が選択）。部屋にいる人は誰でも書ける。同じ欄を同時に書いたら後の方が残る
+        if (!r || !r.memo || !s.players[pid] || s.phase === "wait") return { ok: false };
+        const text = String(a.text ?? "");
+        if (a.key === "all") { r.memo.all = text.slice(0, 3000); return { ok: true }; }
+        const m = /^c:([^:]+):(\d+)$/.exec(String(a.key || ""));
+        if (!m || !r.roles[m[1]] || +m[2] < 1 || +m[2] > memoCols(r)) return { ok: false };
+        r.memo.c[m[1] + "|" + m[2]] = text.slice(0, 300); return { ok: true };
       }
       case "next": {
         // 周回式：今の人が話し終えたら次の人へ（誰でも押せる）。接続の切れた人は飛ばす。最後の人が終わったら投票へ
@@ -788,7 +800,38 @@
 
   function render() {
     if (!view) return;
-    renderPlayers(); renderSettings(); renderStage();
+    renderPlayers(); renderSettings(); renderStage(); renderMemo();
+  }
+  // ---------- 共有メモ ----------
+  // 状態が届くたびに作り直すと書いている途中の文字が消えるので、欄は1ラウンドに1回だけ作り、中身は書いていない欄だけ差し替える
+  const memoTimers = {};
+  function memoSend(key, text) { clearTimeout(memoTimers[key]); memoTimers[key] = null; act({ type: "memo", key, text }); }
+  function renderMemo() {
+    const box = $("#memoCard"), r = view.round;
+    if (!r || !r.memo || view.phase === "wait") { box.classList.add("hidden"); box.dataset.key = ""; return; }
+    box.classList.remove("hidden");
+    const ps = (r.speakOrder || r.players).filter((p) => r.players.includes(p)), cols = memoCols(r);
+    const key = `${r.no}-${r.startedAt}-${ps.join(",")}-${cols}`;
+    if (box.dataset.key !== key) {
+      const colName = (i) => (r.mode === "laps" ? `${i}周目` : `${i}回目`);
+      box.innerHTML = `<h3>共有メモ <small>（みんなで書けます。このラウンドだけ）</small></h3>
+        <textarea class="memo-all" data-mk="all" rows="3" maxlength="3000" placeholder="全体のメモ（気づいたこと・怪しい点など）"></textarea>
+        <table class="memo-grid"><thead><tr><th>人</th>${Array.from({ length: cols }, (_, i) => `<th>${colName(i + 1)}</th>`).join("")}</tr></thead><tbody>
+          ${ps.map((p) => `<tr><th>${esc(view.players[p]?.name || "?")}</th>${Array.from({ length: cols }, (_, i) => `<td><textarea data-mk="c:${p}:${i + 1}" rows="2" maxlength="300" placeholder="言ったこと"></textarea></td>`).join("")}</tr>`).join("")}
+        </tbody></table>
+        <p class="hint">${r.mode === "laps" ? "話す順に並べています。" : ""}同じ欄を同時に書くと、あとから書いた方が残ります。</p>`;
+      box.dataset.key = key;
+      box.querySelectorAll("[data-mk]").forEach((el) => {
+        el.oninput = () => { clearTimeout(memoTimers[el.dataset.mk]); memoTimers[el.dataset.mk] = setTimeout(() => memoSend(el.dataset.mk, el.value), 500); };
+        el.onblur = () => { if (memoTimers[el.dataset.mk]) memoSend(el.dataset.mk, el.value); };
+      });
+    }
+    box.querySelectorAll("[data-mk]").forEach((el) => {
+      const mk = el.dataset.mk;
+      if (document.activeElement === el || memoTimers[mk]) return;
+      const m = /^c:([^:]+):(\d+)$/.exec(mk), v = mk === "all" ? r.memo.all : r.memo.c[m[1] + "|" + m[2]] || "";
+      if (el.value !== v) el.value = v;
+    });
   }
   function dayCell(st) {
     const d = st && st.days && st.days[dayKey(view.createdAt || Date.now())];
