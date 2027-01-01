@@ -511,6 +511,15 @@
         r.speakOrder.push(a.pid); r.turn = lap * (n0 + 1) + idx;
         return { ok: true, note: `${s.players[a.pid].name}さんが参加しました` };
       }
+      case "merge": {
+        // 入り直して別人になった人（from）を、接続の切れたもとの人（to）に統合する（2027-01-01 本人「サイトを閉じて入ってきた人が観戦になっちゃったから、その人を、もともと入っていた人と統合する」）
+        const f = String(a.from || ""), to = String(a.to || "");
+        if (!isHost || f === myPid || to === myPid || f === to || !s.players[f] || !s.players[to]) return { ok: false };
+        if (r && r.roles[f]) return { ok: false, error: "その人は今のラウンドで遊んでいるので統合できません" };
+        const nameF = s.players[f].name, nameT = s.players[to].name;
+        replaceConns(to); adoptConns(f, to);
+        return { ok: true, note: `${nameF}さんを、もとの${nameT}さんとして入り直させます` };
+      }
       case "kick": {
         // 部屋を作った人は、接続中の人も含めて誰でも追い出せる（2026-12-31 本人「親がだれかを追い出せるように」）。
         // 追い出した人はこの部屋に入り直せない。遊んでいる途中の人を追い出したら、そのラウンドは中止して待合室へ（勝ち負けは数えない。Claude の判断）
@@ -687,6 +696,24 @@
       if (!c._relay) setTimeout(() => { try { c.close(); } catch {} }, 500);
     });
   }
+  /** 接続 from の人に「あなたは to の人です」と伝えて入り直してもらう（統合）。from の人は部屋の一覧から消す */
+  function adoptConns(from, to) {
+    conns.filter((c) => c._pid === from).forEach((c) => {
+      try { c.open && c.send({ type: "adopt", pid: to }); } catch {}
+      conns = conns.filter((x) => x !== c);
+      if (!c._relay) setTimeout(() => { try { c.close(); } catch {} }, 500);
+    });
+    if (state.players[from]) { delete state.players[from]; commit(); }
+  }
+  /** pid の人の古い接続を切る（新しいタブに入れ替えるとき）。古いタブが開いたままなら、そちらには切れたと出す */
+  function replaceConns(pid) {
+    conns.filter((c) => c._pid === pid).forEach((c) => {
+      try { c.open && c.send({ type: "replaced" }); } catch {}
+      conns = conns.filter((x) => x !== c);
+      if (!c._relay) setTimeout(() => { try { c.close(); } catch {} }, 500);
+    });
+    if (state.players[pid]) state.players[pid].online = false;
+  }
   function dropConn(c) {
     conns = conns.filter((x) => x !== c);
     if (c._pid && state && state.players[c._pid] && !conns.some((x) => x._pid === c._pid)) {
@@ -708,6 +735,12 @@
       if ((state.banned || []).includes(c._pid)) { c.send({ type: "kicked" }); conns = conns.filter((x) => x !== c); return; }
       const name = String(m.name || "名無し").slice(0, 12);
       const p = state.players[c._pid];
+      // タブを閉じて入り直すと別人（新しい番号）になるので、同じ名前で接続の切れている人が1人だけいれば、その人として入り直してもらう（2027-01-01）
+      if (!p) {
+        // 閉じたタブの接続は、切れたと分かるまでしばらく「接続中」のまま残るので、接続中の人も対象にする（その古い接続は切る）
+        const same = Object.keys(state.players).filter((q) => q !== myPid && state.players[q].name === name);
+        if (same.length === 1) { replaceConns(same[0]); adoptConns(c._pid, same[0]); return; }
+      }
       if (p) { p.online = true; p.name = name; }
       else state.players[c._pid] = { name, online: true, order: Date.now(), room: { games: 0, wins: 0, minG: 0, minW: 0, majG: 0, majW: 0 }, stats: null };
       if (m.stats) state.players[c._pid].stats = m.stats;
@@ -745,6 +778,18 @@
         $("#roomInfo").classList.add("lost");
         if (state) { toast("部屋を作った人に追い出されました"); $("#stage").innerHTML = `<p class="hint">部屋を作った人に追い出されました。</p>`; }
         else lobbyMsg("この部屋には入れません（部屋を作った人に追い出されました）");
+      }
+      else if (m.type === "adopt" && m.pid) {
+        // もともと部屋にいた人として入り直す（統合）。番号を差し替えて読み込み直す
+        kicked = true; clearTimeout(rejoinTimer);
+        sessionStorage.setItem(LS.pid, String(m.pid).slice(0, 20)); sessionStorage.setItem(SS_JOIN, code); sessionStorage.removeItem(SS_RETRY);
+        toast("もとの参加者として入り直します…"); setTimeout(() => location.reload(), 600);
+      }
+      else if (m.type === "replaced") {
+        kicked = true; clearTimeout(rejoinTimer); sessionStorage.removeItem(SS_JOIN);
+        $("#roomInfo").classList.add("lost");
+        toast("別のタブ・端末で入り直したので、この画面は切れました");
+        if (state) $("#stage").innerHTML = `<p class="hint">別のタブ・端末で入り直したので、この画面は切れました。</p>`;
       }
       else if (m.type === "bye") { $("#roomInfo").classList.add("lost"); rejoinSoon(2500); }
     };
@@ -928,11 +973,23 @@
       if (view.phase === "result" && r && r.roles[p]) mark = `<span class="tag ${r.roles[p]}">${SIDE_JA[r.roles[p]]}</span>`;
       else if (r && r.players && !r.players.includes(p) && view.phase !== "wait") mark = `<span class="tag off">観戦</span>`;
       const kick = isHost() && p !== myPid ? ` <button class="mini" data-kick="${p}" title="この人を部屋から追い出す">追い出す</button>` : "";
+      const merge = isHost() && pl.online && p !== myPid && Object.keys(view.players).length > 2 && !(r && r.players && r.players.includes(p)) ? ` <button class="mini" data-merge="${p}" title="閉じて入り直したせいで別人になった人を、もとの人にまとめる">もとの人と統合</button>` : "";
       const join = isHost() && pl.online && r && r.players && !r.players.includes(p) && ["talk", "vote"].includes(view.phase) ? ` <button class="mini" data-join="${p}" title="今のラウンドに多数派として参加させる">参加させる</button>` : "";
       return `<tr class="${pl.online ? "" : "offline"} ${p === myPid ? "me" : ""}">
-        <td>${pl.online ? "" : "💤"}${esc(pl.name)}${p === myPid ? "（自分）" : ""} ${mark}${join}${kick}</td>
+        <td>${pl.online ? "" : "💤"}${esc(pl.name)}${p === myPid ? "（自分）" : ""} ${mark}${join}${merge}${kick}</td>
         <td>${roomCell(pl.room.minW, pl.room.minG)}</td><td>${roomCell(pl.room.majW, pl.room.majG)}</td></tr>`;  /* 勝率はこの部屋の分だけ出す（2026-12-31 本人「勝率はその部屋だけで表示してほしい」）。通算・日ごとの記録は端末に残し続ける */
     }).join("");
+    document.querySelectorAll("[data-merge]").forEach((b) => (b.onclick = () => {
+      // 接続の切れている人を先に並べる（閉じたタブは、切れたと分かるまで接続中のまま残ることがあるので、接続中の人も選べる）
+      const f = b.dataset.merge, offl = Object.keys(view.players).filter((q) => q !== myPid && q !== f).sort((x, y) => view.players[x].online - view.players[y].online);
+      let to = null;
+      if (offl.length === 1) { if (confirm(`${view.players[f].name}さんを、もとの${view.players[offl[0]].name}さんと統合しますか？（${view.players[f].name}さんは${view.players[offl[0]].name}さんとして入り直します）`)) to = offl[0]; }
+      else {
+        const k = prompt(`${view.players[f].name}さんを誰と統合しますか？番号を入れてください\n` + offl.map((q, i) => `${i + 1}. ${view.players[q].name}${view.players[q].online ? "" : "（接続が切れている）"}`).join("\n"));
+        if (k && offl[Number(k) - 1]) to = offl[Number(k) - 1];
+      }
+      if (to) act({ type: "merge", from: f, to });
+    }));
     document.querySelectorAll("[data-join]").forEach((b) => (b.onclick = () => act({ type: "join", pid: b.dataset.join })));
     document.querySelectorAll("[data-kick]").forEach((b) => (b.onclick = () => {
       const pl = view.players[b.dataset.kick]; if (!pl) return;
