@@ -1013,7 +1013,8 @@
         ? `<label class="row">何周するか <select id="setLaps" ${dis}>${[1, 2, 3, 4, 5].map((m) => `<option value="${m}" ${m === s.laps ? "selected" : ""}>${m}周</option>`).join("")}</select></label>`
         : `<label class="row">話し合いの時間 <select id="setMin" ${dis}>${[1, 2, 3, 4, 5, 6, 7, 8, 10, 15].map((m) => `<option value="${m}" ${m === s.minutes ? "selected" : ""}>${m}分</option>`).join("")}</select></label>`}
       <label class="row">少数派の人数 <select id="setMinority" ${dis}><option value="1" ${s.minority === 1 ? "selected" : ""}>1人</option><option value="2" ${s.minority === 2 ? "selected" : ""}>2人（5人以上のとき）</option></select></label>
-      ${inPlay ? `<p class="hint">ジャンルと逆転の難しさは、ラウンド中は表示しません。</p>` : `<label class="row">逆転の難しさ <select id="setLevel" ${dis}>${REV.map(([v, t]) => `<option value="${v}" ${s.rev === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>`}
+      <label class="row">逆転の難しさ <select id="setLevel" ${dis}>${REV.map(([v, t]) => `<option value="${v}" ${s.rev === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>
+      ${inPlay ? `<p class="hint">ジャンルはラウンド中は表示しません。逆転の難しさは次のラウンドから効きます。</p>` : ""}
       <label class="row"><input type="checkbox" id="setBlank" ${s.blank ? "checked" : ""} ${dis}> 白紙役を1人入れる（少数派1人なら5人以上、2人なら7人以上のとき）</label>
       <label class="row"><input type="checkbox" id="setTell" ${s.tell ? "checked" : ""} ${dis}> 自分が多数派か少数派かを本人に知らせる</label>
       ${inPlay ? "" : `<div class="genres"><div class="label">ジャンル <small>（出せるお題 ${n}組）</small></div>
