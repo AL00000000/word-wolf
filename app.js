@@ -244,9 +244,15 @@
   function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
   /** 共有メモの「順番」の列の数。周回式は周の数、時間制限式は3 */
   function memoCols(r) { return r.mode === "laps" ? Math.max(1, r.laps || 1) : 3; }
+  /** この端末で前に出たお題の番号（出たお題の記録と逆転の記録から）。部屋を作り直しても同じ組を出しにくくする（2027-01-02 本人「出ないようにして」） */
+  function seenIds() {
+    const ids = new Set();
+    [LS.rounds, "ww_guesses"].forEach((k) => { try { (JSON.parse(localStorage.getItem(k)) || []).forEach((x) => Number.isInteger(x.id) && ids.add(x.id)); } catch {} });
+    return [...ids].slice(-4000);
+  }
   function newState(hostName) {
     return {
-      seq: 0, createdAt: Date.now(), phase: "wait", roundNo: 0, used: [], settings: POKEMON_URL ? pokemonSettings() : loadSettings(),
+      seq: 0, createdAt: Date.now(), phase: "wait", roundNo: 0, used: [], seen: seenIds(), settings: POKEMON_URL ? pokemonSettings() : loadSettings(),
       players: { [myPid]: { name: hostName, online: true, order: 0, room: { games: 0, wins: 0, minG: 0, minW: 0, majG: 0, majW: 0 }, stats: publicStats(loadStats()) } },
       round: null,
     };
@@ -265,6 +271,9 @@
     if (!cand.length) return { ok: false, error: "お題がありません。設定でジャンルか逆転の難しさを変えてください" };
     let fresh = cand.filter((o) => !s.used.includes(o.id));
     if (!fresh.length) { s.used = s.used.filter((id) => !cand.some((o) => o.id === id)); fresh = cand; }  // 使い切ったら出し直す
+    // 部屋にいる誰かの端末で前に出た組は後回しにする（まだ出ていない組が残っている間は出さない）
+    const seen = new Set(s.seen || []), notSeen = fresh.filter((o) => !seen.has(o.id));
+    if (notSeen.length) fresh = notSeen;
     const o = fresh[Math.floor(Math.random() * fresh.length)];
     s.used.push(o.id);
     const flip = Math.random() < 0.5;
@@ -556,7 +565,7 @@
       }
       if (v.phase === "vote") r.votedBy = Object.keys(r.votes), r.votedCount = r.votedBy.length, r.myVote = r.votes[pid] || null, r.votes = {};
     } else if (r) r.players = Object.keys(r.roles);
-    v.used = [];
+    v.used = []; v.seen = [];
     return v;
   }
 
@@ -744,6 +753,7 @@
       if (p) { p.online = true; p.name = name; }
       else state.players[c._pid] = { name, online: true, order: Date.now(), room: { games: 0, wins: 0, minG: 0, minW: 0, majG: 0, majW: 0 }, stats: null };
       if (m.stats) state.players[c._pid].stats = m.stats;
+      if (Array.isArray(m.seen)) { const a = new Set(state.seen || []); m.seen.slice(-4000).forEach((x) => Number.isInteger(x) && a.add(x)); state.seen = [...a]; }
       commit();
     } else if (m.type === "stats") {
       if (c._pid && state.players[c._pid]) { state.players[c._pid].stats = m.stats; commit(); }
@@ -760,7 +770,7 @@
     const hostId = PEER_PREFIX + code, T = relayTopic(code);
     let via = null; // "p2p" | "relay"
     const reached = { mqtt: false, pjs: false };
-    const hello = () => ({ type: "hello", pid: myPid, name: myName(), stats: publicStats(loadStats()) });
+    const hello = () => ({ type: "hello", pid: myPid, name: myName(), stats: publicStats(loadStats()), seen: seenIds() });
     const onData = (m, path) => {
       if (!m) return;
       if (m.type === "state") {
