@@ -502,6 +502,15 @@
       case "judge":
         if (s.phase !== "judge" || !(r.judges || []).includes(pid)) return { ok: false };
         r.jvotes[pid] = !!a.correct; tryJudge(s); return { ok: true };
+      case "join": {
+        // 観戦の人を、今のラウンドに参加させる（2027-01-01 本人「観戦の人を戻せるようにして」）。部屋を作った人だけ。話し合い中と投票中だけ。
+        // 多数派として入れる（少数派側が半分未満という決まりを崩さないため。Claude の判断）。話す順番は各周の最後
+        if (!isHost || !r || !["talk", "vote"].includes(s.phase) || r.roles[a.pid] || !s.players[a.pid] || !s.players[a.pid].online) return { ok: false };
+        const n0 = r.speakOrder.length, lap = Math.floor(r.turn / n0), idx = r.turn % n0;
+        r.roles[a.pid] = "maj"; r.words[a.pid] = r.maj;
+        r.speakOrder.push(a.pid); r.turn = lap * (n0 + 1) + idx;
+        return { ok: true, note: `${s.players[a.pid].name}さんが参加しました` };
+      }
       case "kick": {
         // 部屋を作った人は、接続中の人も含めて誰でも追い出せる（2026-12-31 本人「親がだれかを追い出せるように」）。
         // 追い出した人はこの部屋に入り直せない。遊んでいる途中の人を追い出したら、そのラウンドは中止して待合室へ（勝ち負けは数えない。Claude の判断）
@@ -919,10 +928,12 @@
       if (view.phase === "result" && r && r.roles[p]) mark = `<span class="tag ${r.roles[p]}">${SIDE_JA[r.roles[p]]}</span>`;
       else if (r && r.players && !r.players.includes(p) && view.phase !== "wait") mark = `<span class="tag off">観戦</span>`;
       const kick = isHost() && p !== myPid ? ` <button class="mini" data-kick="${p}" title="この人を部屋から追い出す">追い出す</button>` : "";
+      const join = isHost() && pl.online && r && r.players && !r.players.includes(p) && ["talk", "vote"].includes(view.phase) ? ` <button class="mini" data-join="${p}" title="今のラウンドに多数派として参加させる">参加させる</button>` : "";
       return `<tr class="${pl.online ? "" : "offline"} ${p === myPid ? "me" : ""}">
-        <td>${pl.online ? "" : "💤"}${esc(pl.name)}${p === myPid ? "（自分）" : ""} ${mark}${kick}</td>
+        <td>${pl.online ? "" : "💤"}${esc(pl.name)}${p === myPid ? "（自分）" : ""} ${mark}${join}${kick}</td>
         <td>${roomCell(pl.room.minW, pl.room.minG)}</td><td>${roomCell(pl.room.majW, pl.room.majG)}</td></tr>`;  /* 勝率はこの部屋の分だけ出す（2026-12-31 本人「勝率はその部屋だけで表示してほしい」）。通算・日ごとの記録は端末に残し続ける */
     }).join("");
+    document.querySelectorAll("[data-join]").forEach((b) => (b.onclick = () => act({ type: "join", pid: b.dataset.join })));
     document.querySelectorAll("[data-kick]").forEach((b) => (b.onclick = () => {
       const pl = view.players[b.dataset.kick]; if (!pl) return;
       const mid = view.round && view.phase !== "result" && (view.round.players || []).includes(b.dataset.kick);
@@ -1009,7 +1020,7 @@
     }
     const head = `<div class="round-head">第${r.no}ラウンド ${r.nMin > 1 ? `<span class="tag">少数派${r.nMin}人</span>` : ""}${r.nBlank ? `<span class="tag">白紙役あり</span>` : ""}${isHost() && v.phase !== "result" ? `<button class="mini abort" id="btnAbort">このラウンドを中止</button>` : ""}</div>`;
     const myWordBox = () => {
-      if (!inRound) return `<p class="hint">このラウンドは観戦です。次のラウンドから参加できます。</p>`;
+      if (!inRound) return `<p class="hint">このラウンドは観戦です。次のラウンドから参加できます（話し合い中・投票中なら、部屋を作った人が「参加させる」で今のラウンドに入れられます）。</p>`;
       const w = r.myRole === "blank" ? "（白紙）" : r.myWord;
       const side = r.myRole ? `<div class="side-note ${r.myRole}">あなたは<b>${SIDE_JA[r.myRole]}</b>${r.myRole === "blank" ? "（少数派の味方。お題が無いことを隠して話を合わせよう）" : ""}</div>` : "";
       return `<div class="word-box"><div class="label">あなたのお題</div>
