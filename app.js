@@ -380,6 +380,13 @@
         n.minority = [1, 2].includes(Number(n.minority)) ? Number(n.minority) : 1;
         n.rev = ["normal", "easy", "both"].includes(n.rev) ? n.rev : "normal";
         s.settings = n; localStorage.setItem(LS.settings, JSON.stringify(n));
+        // 周回式の話し合い中に「何周するか」を変えたら、今のラウンドにもその場で効かせる（2027-01-01 本人「なんしゅうかどうかとかも変えたい」）。
+        // 今話している周より少なくはしない（Claude の判断）。ほかの設定は次のラウンドから
+        if (r && s.phase === "talk" && r.mode === "laps" && a.settings.laps != null) {
+          const curLap = Math.floor(r.turn / r.speakOrder.length) + 1;
+          r.laps = Math.max(n.laps, curLap); r.cfg = { ...(r.cfg || {}), laps: r.laps };
+          return { ok: true, note: `このラウンドは${r.laps}周にしました` };
+        }
         return { ok: true };
       }
       case "orderPropose": {
@@ -522,7 +529,7 @@
       delete r.words; delete r.majAlt;
       if (!keepOdai) { delete r.maj; delete r.min; }
       r.roles = mine ? { [pid]: mine } : {};
-      if (!v.settings.tell) delete r.myRole, r.myRoleHidden = !!mine;
+      if (!(r.cfg ? r.cfg.tell : v.settings.tell)) delete r.myRole, r.myRoleHidden = !!mine;  // ラウンドの途中で設定を変えても、そのラウンドは始めたときの設定のまま
       if (mine === "blank") r.myRole = "blank";  // 白紙役は自分が白紙なのは分かる
       if (v.phase === "judge") r.jBy = Object.keys(r.jvotes || {}), r.jCount = r.jBy.length, r.myJudge = r.jvotes && pid in r.jvotes ? r.jvotes[pid] : null, r.jvotes = {};
       if (v.phase === "guess") {
@@ -924,14 +931,15 @@
   }
 
   function renderSettings() {
-    const s = view.settings, can = isHost() && ["wait", "result"].includes(view.phase);
-    $("#settingsNote").textContent = isHost() ? (can ? "" : "（ラウンド中は変えられません）") : "（部屋を作った人が変えられます）";
+    // ラウンドの途中でも変えられる（2027-01-01 本人「ルールを途中で変えられるようにして」）。変えた設定は次のラウンドから効く
+    const s = view.settings, can = isHost();
+    $("#settingsNote").textContent = isHost() ? (["wait", "result"].includes(view.phase) ? "" : (view.round && view.round.mode === "laps" && view.phase === "talk" ? "（ラウンド中に変えると次のラウンドから効きます。何周するかは今のラウンドにも効きます）" : "（ラウンド中に変えると、次のラウンドから効きます）")) : "（部屋を作った人が変えられます）";
     const counts = {}; window.ODAI.forEach((o) => (counts[o.g] = (counts[o.g] || 0) + 1));
     const dis = can ? "" : "disabled";
     const n = pool(view).length;
     // ラウンド中はジャンル（乗り物・食べ物など）と難しさを出さない（2026-12-31 本人「乗り物とか　食べ物とかも表示しないように」）
     const inPlay = !["wait", "result"].includes(view.phase);
-    $("#settingsBox").innerHTML = `
+    const html = `
       <label class="row">話し合いの形式 <select id="setMode" ${dis}><option value="time" ${s.talkMode !== "laps" ? "selected" : ""}>時間制限式</option><option value="laps" ${s.talkMode === "laps" ? "selected" : ""}>順番に何周か話す式</option></select></label>
       ${s.talkMode === "laps"
         ? `<label class="row">何周するか <select id="setLaps" ${dis}>${[1, 2, 3, 4, 5].map((m) => `<option value="${m}" ${m === s.laps ? "selected" : ""}>${m}周</option>`).join("")}</select></label>`
@@ -943,13 +951,17 @@
       ${inPlay ? "" : `<div class="genres"><div class="label">ジャンル <small>（出せるお題 ${n}組）</small></div>
         ${GENRES.map((g) => `<label class="chip ${s.genres[g] ? "on" : ""}"><input type="checkbox" data-genre="${esc(g)}" ${s.genres[g] ? "checked" : ""} ${dis}>${esc(g)} <small>${counts[g]}</small></label>`).join("")}
       </div>`}`;
+    // 中身が同じなら作り直さない（ラウンド中はメモなどで状態が頻繁に届き、開いている選択肢が閉じてしまうため）
+    const box = $("#settingsBox");
+    if (box.dataset.html === html) return;
+    box.innerHTML = html; box.dataset.html = html;
     if (!can) return;
     const send = (patch) => act({ type: "settings", settings: patch });
     $("#setMode").onchange = (e) => send({ talkMode: e.target.value });
     if ($("#setMin")) $("#setMin").onchange = (e) => send({ minutes: Number(e.target.value) });
     if ($("#setLaps")) $("#setLaps").onchange = (e) => send({ laps: Number(e.target.value) });
     $("#setMinority").onchange = (e) => send({ minority: Number(e.target.value) });
-    $("#setLevel").onchange = (e) => send({ rev: e.target.value });
+    if ($("#setLevel")) $("#setLevel").onchange = (e) => send({ rev: e.target.value });
     $("#setBlank").onchange = (e) => send({ blank: e.target.checked });
     $("#setTell").onchange = (e) => send({ tell: e.target.checked });
     document.querySelectorAll("[data-genre]").forEach((c) => (c.onchange = () => send({ genres: { [c.dataset.genre]: c.checked } })));
