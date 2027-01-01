@@ -113,7 +113,7 @@
       // 人数と少数派（人狼）の人数（2026-12-31 本人「勝率について、人狼の人数込みで内部で記録しといて」）
       n: Object.keys(r.roles).length, nMin: r.nMin || 1, nBlank: r.nBlank || 0,
       // その他の要素（2026-12-31 本人「その他要素ごとに記録されているといい」）
-      f: { mode: r.mode || "time", minutes: r.cfg ? r.cfg.minutes : null, laps: r.cfg ? r.cfg.laps : null, tell: r.cfg ? r.cfg.tell : null, lvSet: r.cfg ? r.cfg.level : null,
+      f: { mode: r.mode || "time", minutes: r.cfg ? r.cfg.minutes : null, laps: r.cfg ? r.cfg.laps : null, tell: r.cfg ? r.cfg.tell : null, lvSet: r.cfg ? r.cfg.rev || r.cfg.level : null, rev: !!(r.cfg && r.cfg.rev),
         ext: r.extendedBy || 0, runoff: !!r.runoff, accused: r.accused ? r.roles[r.accused] : "none", guess: r.guess != null ? (r.winner === "min" ? "ok" : "ng") : r.judgedBy === "timeout" ? "timeout" : "none",
         judged: r.judgedBy || "", orderChanged: r.orderChanged || 0, talkMin: r.talkEnd ? Math.round((r.talkEnd - r.startedAt) / 6000) / 10 : null, players: Object.keys(r.roles).length },
       mode: r.mode || "time", sp: (r.speakOrder || []).filter((p) => r.roles[p]).map((p) => ({ s: r.roles[p], w: r.winner === (r.roles[p] === "maj" ? "maj" : "min"), me: p === myPid })) });
@@ -153,7 +153,8 @@
   function factorTable(rounds) {
     const F = [
       ["ジャンル", (x) => x.g],
-      ["お題の難しさ", (x) => ({ 易: "易しい", 難: "難しい" })[x.lv] || x.lv],
+      ["逆転の難しさ", (x) => (x.f && x.f.rev ? ({ 易: "易しい", 難: "ふつう" })[x.lv] : null)],
+      ["お題の難しさ（2027-01-01 より前の分け方）", (x) => (x.f && x.f.rev ? null : ({ 易: "易しい", 難: "難しい" })[x.lv] || x.lv)],
       ["話し合いの形式", (x) => (x.f.mode === "laps" ? "周回式" : "時間制限式")],
       ["制限時間（時間制限式）", (x) => (x.f.mode !== "laps" && x.f.minutes ? `${x.f.minutes}分` : null)],
       ["周回数（周回式）", (x) => (x.f.mode === "laps" && x.f.laps ? `${x.f.laps}周` : null)],
@@ -222,7 +223,7 @@
   // ---------- 設定 ----------
   function defaultSettings() {
     const genres = {}; GENRES.forEach((g) => (genres[g] = !DEFAULT_OFF.includes(g)));
-    return { talkMode: "time", minutes: 3, laps: 2, minority: 1, blank: false, tell: false, level: "both", genres };
+    return { talkMode: "time", minutes: 3, laps: 2, minority: 1, blank: false, tell: false, rev: "normal", genres };
   }
   // ポケモン版のURL（?pokemon）で部屋を作ると、ジャンルはポケモンだけで始まる（保存はしない。設定を変えれば保存される）
   const POKEMON_URL = new URLSearchParams(location.search).has("pokemon");
@@ -251,15 +252,17 @@
     };
   }
   function pool(s) {
-    return window.ODAI.filter((o) => s.settings.genres[o.g] && (s.settings.level === "both" || o.lv === s.settings.level));
+    return window.ODAI.filter((o) => s.settings.genres[o.g] && (s.settings.rev === "both" || o.lv === (s.settings.rev === "easy" ? "易" : "難")));
   }
+  // 難しさは「逆転の難しさ」だけ（2027-01-01 本人「逆転の難易度に限って設定してほしい」）。易＝相手のお題を予想しやすい組（それまで「削除」にしていた組を戻したもの）、難＝ふつう
+  const REV = [["normal", "ふつう"], ["easy", "易しい（相手を予想しやすい組）"], ["both", "両方"]];
   function onlinePids(s) { return Object.keys(s.players).filter((p) => s.players[p].online).sort((a, b) => s.players[a].order - s.players[b].order); }
 
   function startRound(s) {
     const pids = onlinePids(s);
     if (pids.length < 3) return { ok: false, error: "3人以上いないと始められません" };
     let cand = pool(s);
-    if (!cand.length) return { ok: false, error: "お題がありません。設定でジャンルをオンにしてください" };
+    if (!cand.length) return { ok: false, error: "お題がありません。設定でジャンルか逆転の難しさを変えてください" };
     let fresh = cand.filter((o) => !s.used.includes(o.id));
     if (!fresh.length) { s.used = s.used.filter((id) => !cand.some((o) => o.id === id)); fresh = cand; }  // 使い切ったら出し直す
     const o = fresh[Math.floor(Math.random() * fresh.length)];
@@ -283,7 +286,7 @@
       no: s.roundNo, startedAt: Date.now(), odaiId: o.id, genre: o.g, level: o.lv,
       maj, min, majAlt, roles, words, nMin, nBlank,
       // そのラウンドの設定（要素ごとの勝率を記録するため。2026-12-31 本人「その他要素ごとに記録されているといい」）
-      cfg: { minutes: s.settings.minutes, laps: s.settings.laps, tell: !!s.settings.tell, level: s.settings.level },
+      cfg: { minutes: s.settings.minutes, laps: s.settings.laps, tell: !!s.settings.tell, rev: s.settings.rev },
       // 話し合いの形式：時間制限式（time）か、順番に話して何周かしたら投票する周回式（laps）
       mode: s.settings.talkMode === "laps" ? "laps" : "time",
       endsAt: s.settings.talkMode === "laps" ? null : Date.now() + s.settings.minutes * 60000,
@@ -375,6 +378,7 @@
         n.talkMode = n.talkMode === "laps" ? "laps" : "time";
         n.laps = Math.min(5, Math.max(1, Number(n.laps) || 2));
         n.minority = [1, 2].includes(Number(n.minority)) ? Number(n.minority) : 1;
+        n.rev = ["normal", "easy", "both"].includes(n.rev) ? n.rev : "normal";
         s.settings = n; localStorage.setItem(LS.settings, JSON.stringify(n));
         return { ok: true };
       }
@@ -933,7 +937,7 @@
         ? `<label class="row">何周するか <select id="setLaps" ${dis}>${[1, 2, 3, 4, 5].map((m) => `<option value="${m}" ${m === s.laps ? "selected" : ""}>${m}周</option>`).join("")}</select></label>`
         : `<label class="row">話し合いの時間 <select id="setMin" ${dis}>${[1, 2, 3, 4, 5, 6, 7, 8, 10, 15].map((m) => `<option value="${m}" ${m === s.minutes ? "selected" : ""}>${m}分</option>`).join("")}</select></label>`}
       <label class="row">少数派の人数 <select id="setMinority" ${dis}><option value="1" ${s.minority === 1 ? "selected" : ""}>1人</option><option value="2" ${s.minority === 2 ? "selected" : ""}>2人（5人以上のとき）</option></select></label>
-      ${inPlay ? `<p class="hint">ジャンルと難しさは、ラウンド中は表示しません。</p>` : `<label class="row">難しさ <select id="setLevel" ${dis}>${[["both", "両方"], ["易", "易しい"], ["難", "難しい"]].map(([v, t]) => `<option value="${v}" ${s.level === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>`}
+      ${inPlay ? `<p class="hint">ジャンルと逆転の難しさは、ラウンド中は表示しません。</p>` : `<label class="row">逆転の難しさ <select id="setLevel" ${dis}>${REV.map(([v, t]) => `<option value="${v}" ${s.rev === v ? "selected" : ""}>${t}</option>`).join("")}</select></label>`}
       <label class="row"><input type="checkbox" id="setBlank" ${s.blank ? "checked" : ""} ${dis}> 白紙役を1人入れる（少数派1人なら5人以上、2人なら7人以上のとき）</label>
       <label class="row"><input type="checkbox" id="setTell" ${s.tell ? "checked" : ""} ${dis}> 自分が多数派か少数派かを本人に知らせる</label>
       ${inPlay ? "" : `<div class="genres"><div class="label">ジャンル <small>（出せるお題 ${n}組）</small></div>
@@ -945,7 +949,7 @@
     if ($("#setMin")) $("#setMin").onchange = (e) => send({ minutes: Number(e.target.value) });
     if ($("#setLaps")) $("#setLaps").onchange = (e) => send({ laps: Number(e.target.value) });
     $("#setMinority").onchange = (e) => send({ minority: Number(e.target.value) });
-    $("#setLevel").onchange = (e) => send({ level: e.target.value });
+    $("#setLevel").onchange = (e) => send({ rev: e.target.value });
     $("#setBlank").onchange = (e) => send({ blank: e.target.checked });
     $("#setTell").onchange = (e) => send({ tell: e.target.checked });
     document.querySelectorAll("[data-genre]").forEach((c) => (c.onchange = () => send({ genres: { [c.dataset.genre]: c.checked } })));

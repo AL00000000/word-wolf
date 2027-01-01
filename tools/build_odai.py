@@ -2,7 +2,7 @@
 
 使い方: python tools/build_odai.py
 検査:
-  - 欄の数・難易度（易/難）・同じ組の重複
+  - 欄の数・難易度（易/難。逆転の難しさ：易＝相手を予想しやすい組、難＝ふつう）・同じ組の重複
   - 片方の語がもう片方を文字として含む組（例: ミュウ／ミュウツー）は警告
   - ジャンル「ポケモン」で、2匹が同じ進化系（進化前後・分岐進化どうし）ならエラー
     （2026-12-09 本人「進化前後は無しにして ぜんぶ省いて」。進化系の表は tools/evo_chain.json。PokeAPI の CSV から作った）
@@ -53,7 +53,7 @@ for no, line in enumerate(open(os.path.join(root, "data", "odai.txt"), encoding=
     seen.add(key)
     if a in b or b in a:
         warns.append(f"{no}行目: 片方がもう片方を含む: {a}／{b}")
-    if genre == "ポケモン" and a in evo and b in evo and evo[a] == evo[b]:
+    if genre == "ポケモン" and lv == "難" and a in evo and b in evo and evo[a] == evo[b]:  # 易（相手を予想しやすい組）には戻してよい（2027-01-01）
         errors.append(f"{no}行目: 同じ進化系どうし（進化前後は不可）: {a}／{b}")
     if genre == "ポケモン" and poke is not None:
         for w in (a, b):
@@ -75,7 +75,7 @@ cnt = {}
 for it in items:
     cnt.setdefault(it["g"], [0, 0])[0 if it["lv"] == "易" else 1] += 1
 for g, (e, h) in cnt.items():
-    print(f"{g}: {e + h}組（易{e}・難{h}）")
+    print(f"{g}: {e + h}組（ふつう{h}・易しい{e}）")
 if outside:
     print(f"（クイズの答えにない語: {len(outside)}語。2026-12-09 から可）")
 print("合計", len(items), "組" + ("" if poke is not None else "（ポケモンクイズが無いので照合は飛ばした）"))
